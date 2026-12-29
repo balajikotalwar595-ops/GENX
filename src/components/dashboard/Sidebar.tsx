@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import BrandLogo from "./BrandLogo";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { cn } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { NavItem } from "@/types/dashboard";
@@ -67,6 +68,8 @@ export default function Sidebar({
   footerNoticeKey = "common.sidebarNoticeCitizen",
 }: SidebarProps) {
   const { t } = useI18n();
+  const { user } = useAuth();
+  const userInitial = (user?.displayName || user?.email || "").trim().charAt(0).toUpperCase();
 
   const renderNavItem = (item: NavItem) => {
     const Icon = NAV_ICONS[item.key] ?? FileText;
@@ -173,7 +176,40 @@ export default function Sidebar({
               <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
                 {t("nav.account")}
               </p>
-              <ul className="space-y-1">{accountItems.map(renderNavItem)}</ul>
+
+              <Link
+                href="/login"
+                onClick={onClose}
+                className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface-elevated"
+                aria-label={user ? user.displayName || user.email || "Account" : "Login"}
+                title={user ? user.displayName || user.email || "Account" : "Login"}
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-surface text-fg-secondary">
+                  {user?.photoURL ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName ?? "Account"}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : userInitial ? (
+                    <span className="flex h-full w-full items-center justify-center bg-brand-600 text-xs font-semibold text-white">
+                      {userInitial}
+                    </span>
+                  ) : (
+                    <UserRound className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-fg">
+                    {user ? user.displayName || "Account" : "Login / Sign Up"}
+                  </p>
+                  <p className="truncate text-[11px] text-fg-muted">
+                    {user?.email ?? "Sign in to NEXTCIV"}
+                  </p>
+                </div>
+              </Link>
             </nav>
           )}
         </div>

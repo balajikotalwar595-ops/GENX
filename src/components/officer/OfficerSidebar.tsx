@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import BrandLogo from "@/components/dashboard/BrandLogo";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { cn } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { NavItem } from "@/types/dashboard";
@@ -58,6 +59,8 @@ interface OfficerSidebarProps {
 
 export default function OfficerSidebar({ items, activeKey, open, onClose }: OfficerSidebarProps) {
   const { t } = useI18n();
+  const { user } = useAuth();
+  const userInitial = (user?.displayName || user?.email || "").trim().charAt(0).toUpperCase();
 
   return (
     <>
@@ -139,19 +142,39 @@ export default function OfficerSidebar({ items, activeKey, open, onClose }: Offi
             </ul>
           </nav>
 
-          {/* Bottom Officer mock desk designation (no auth or logout action) */}
+          {/* Bottom Officer profile / login circle */}
           <div className="mt-auto border-t border-border-subtle pt-4">
             <div className="rounded-xl border border-border-subtle bg-surface-elevated/70 p-3">
-              <div className="flex items-start gap-2.5">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-info-soft text-info-text ring-1 ring-info-ring">
-                  <UserRound className="h-4 w-4" aria-hidden="true" />
-                </span>
+              <div className="flex items-center gap-2.5">
+                <Link
+                  href="/login"
+                  onClick={onClose}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-surface text-fg-secondary transition-colors hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
+                  aria-label={user ? user.displayName || user.email || "Account" : "Login"}
+                  title={user ? user.displayName || user.email || "Account" : "Login"}
+                >
+                  {user?.photoURL ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName ?? "Account"}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : userInitial ? (
+                    <span className="flex h-full w-full items-center justify-center bg-brand-600 text-xs font-semibold text-white">
+                      {userInitial}
+                    </span>
+                  ) : (
+                    <UserRound className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </Link>
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-fg">
-                    {t("officerOps.officerProfileHeading")}
+                    {user?.displayName || t("officerOps.officerProfileHeading")}
                   </p>
                   <p className="mt-0.5 truncate text-[11px] text-fg-secondary">
-                    {t("officerOps.officerProfileDept")}
+                    {user?.email || t("officerOps.officerProfileDept")}
                   </p>
                 </div>
               </div>

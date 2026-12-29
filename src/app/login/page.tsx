@@ -10,13 +10,24 @@ import {
   signInWithPopup,
   updateProfile,
 } from "firebase/auth";
-import { ArrowLeft, Eye, EyeOff, LoaderCircle, Lock, LogOut, Mail, UserRound } from "lucide-react";
+import {
+  ArrowLeft,
+  Building2,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  Lock,
+  LogOut,
+  Mail,
+  UserRound,
+} from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import BrandLogo from "@/components/dashboard/BrandLogo";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { auth, googleProvider } from "@/lib/firebase";
 
 type AuthMode = "login" | "signup";
+type UserRole = "citizen" | "officer";
 
 function getFirebaseErrorMessage(error: unknown): string {
   if (error instanceof FirebaseError) {
@@ -75,6 +86,7 @@ function GoogleIcon() {
 export default function LoginPage() {
   const router = useRouter();
   const { user, loading: authLoading, logout } = useAuth();
+  const [role, setRole] = useState<UserRole>("citizen");
   const [mode, setMode] = useState<AuthMode>("login");
   const [name, setName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
@@ -86,6 +98,16 @@ export default function LoginPage() {
 
   const isSignup = mode === "signup";
   const busy = submitting || googleLoading;
+  const targetRoute = role === "officer" ? "/officer" : "/";
+
+  const redirectToPortal = (): void => {
+    try {
+      localStorage.setItem("nextciv-role", role);
+    } catch {
+      // ignore storage errors
+    }
+    router.push(targetRoute);
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -101,7 +123,7 @@ export default function LoginPage() {
       } else {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
-      router.push("/");
+      redirectToPortal();
     } catch (err) {
       setError(getFirebaseErrorMessage(err));
     } finally {
@@ -114,7 +136,7 @@ export default function LoginPage() {
     setGoogleLoading(true);
     try {
       await signInWithPopup(auth, googleProvider);
-      router.push("/");
+      redirectToPortal();
     } catch (err) {
       setError(getFirebaseErrorMessage(err));
     } finally {
@@ -228,8 +250,43 @@ export default function LoginPage() {
                 </p>
               </div>
 
+              {/* Role selector: Citizen / Officer */}
+              <div className="mt-5">
+                <p className="mb-1.5 text-xs font-medium text-fg-secondary">Continue as</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setRole("citizen")}
+                    aria-pressed={role === "citizen"}
+                    className={`flex h-10 items-center justify-center gap-2 rounded-xl border text-sm font-medium transition-colors ${
+                      role === "citizen"
+                        ? "border-brand-600 bg-accent-soft text-accent-text"
+                        : "border-border-subtle bg-surface text-fg-secondary hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
+                    }`}
+                  >
+                    <UserRound className="h-4 w-4" aria-hidden="true" />
+                    Citizen
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setRole("officer")}
+                    aria-pressed={role === "officer"}
+                    className={`flex h-10 items-center justify-center gap-2 rounded-xl border text-sm font-medium transition-colors ${
+                      role === "officer"
+                        ? "border-brand-600 bg-accent-soft text-accent-text"
+                        : "border-border-subtle bg-surface text-fg-secondary hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
+                    }`}
+                  >
+                    <Building2 className="h-4 w-4" aria-hidden="true" />
+                    Officer
+                  </button>
+                </div>
+              </div>
+
               {/* Login / Sign Up toggle */}
-              <div className="mt-6 grid grid-cols-2 rounded-xl bg-surface-elevated p-1">
+              <div className="mt-4 grid grid-cols-2 rounded-xl bg-surface-elevated p-1">
                 <button
                   type="button"
                   disabled={busy}
