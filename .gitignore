@@ -3,3 +3,12 @@ node_modules/
 out/
 next-env.d.ts
 *.tsbuildinfo
+
+/src/generated/prisma
+
+.env
+.env.*
+!.env.example
+
+# Prisma local environment
+.env.local
