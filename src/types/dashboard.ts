@@ -1,5 +1,7 @@
 export type ComplaintStatus = "Pending" | "In Progress" | "Resolved" | "Rejected";
 
+export type ComplaintPriority = "Low" | "Medium" | "High" | "Critical";
+
 export type ComplaintCategory =
   | "Roads & Infrastructure"
   | "Water Supply"
@@ -16,6 +18,54 @@ export interface Complaint {
   status: ComplaintStatus;
 }
 
+export interface TimelineEntry {
+  id: string;
+  step: "Submitted" | "Under Review" | "Related Check" | "Department Action" | "Verification";
+  label: string;
+  description: string;
+  date?: string; // ISO date (YYYY-MM-DD)
+  state: "completed" | "current" | "upcoming" | "rejected";
+}
+
+export interface EvidencePreview {
+  id: string;
+  fileName: string;
+  kind: "Photo" | "Document";
+  sizeLabel: string;
+  note: string;
+}
+
+export interface ComplaintDetail extends Complaint {
+  description: string;
+  priority: ComplaintPriority;
+  ward: string;
+  location: string;
+  landmark?: string;
+  department: string;
+  updatedOn: string;
+  relatedIds: string[];
+  incidentRef?: string; // Illustrative common incident group code (never replaces ticket ID)
+  evidence: EvidencePreview[];
+  timeline: TimelineEntry[];
+  verificationNote: string;
+  coordinates: {
+    lat: number;
+    lng: number;
+  };
+}
+
+export interface IncidentSuggestionGroup {
+  code: string;
+  title: string;
+  category: ComplaintCategory;
+  ward: string;
+  department: string;
+  status: "Suggested (Illustrative)" | "Under Coordination (Mock)" | "Verification Pending (Mock)";
+  summary: string;
+  complaintIds: string[];
+  caveat: string;
+}
+
 export type StatTone = "brand" | "amber" | "sky" | "emerald";
 
 export interface StatItem {
@@ -29,13 +79,14 @@ export interface StatItem {
 export type NavKey =
   | "dashboard"
   | "complaints"
+  | "submit"
   | "track"
   | "notifications"
   | "profile"
   | "settings";
 
 export interface NavItem {
-  key: NavKey;
+  key: string;
   label: string;
   href: string;
   badge?: number;
@@ -55,4 +106,21 @@ export interface Citizen {
   citizenId: string;
   initials: string;
   unreadNotifications: number;
+  email?: string;
+  phone?: string;
+  ward?: string;
+  address?: string;
+  joinedOn?: string;
+  isMockVerified?: boolean;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  category: "Status" | "Incident" | "Verification" | "System";
+  date: string; // ISO date (YYYY-MM-DD)
+  read: boolean;
+  href?: string;
+  complaintId?: string;
 }

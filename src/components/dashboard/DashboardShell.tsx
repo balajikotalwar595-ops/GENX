@@ -1,21 +1,57 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
-import { navItems } from "@/data/dashboard";
-import type { Citizen, NavKey } from "@/types/dashboard";
+import { navItems as defaultCitizenNav, UNREAD_NOTIFICATIONS_COUNT } from "@/data/dashboard";
+import { useI18n } from "@/i18n/provider";
+import type { NavItem } from "@/types/dashboard";
 
 interface DashboardShellProps {
-  citizen: Citizen;
   children: ReactNode;
+  activeKey?: string;
+  pageTitle?: string;
+  pageTitleKey?: string;
+  pageTitleVars?: Record<string, string | number>;
+  items?: NavItem[];
+  portalSubtitleKey?: string;
+  notificationsHref?: string;
+  unreadNotifications?: number;
+  footerLabelKey?: string;
+  footerNoticeKey?: string;
 }
 
-export default function DashboardShell({ citizen, children }: DashboardShellProps) {
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
-  const [activeKey, setActiveKey] = useState<NavKey>("dashboard");
+function resolveCitizenNavKey(pathname: string): string {
+  if (pathname === "/") return "dashboard";
+  if (pathname.startsWith("/complaints/new")) return "submit";
+  if (pathname.startsWith("/complaints")) return "complaints";
+  if (pathname.startsWith("/track")) return "track";
+  if (pathname.startsWith("/notifications")) return "notifications";
+  if (pathname.startsWith("/settings")) return "settings";
+  return "dashboard";
+}
 
-  // Close the mobile drawer with Escape and lock body scroll while it is open.
+export default function DashboardShell({
+  children,
+  activeKey,
+  pageTitle,
+  pageTitleKey = "pages.citizenDashboard",
+  pageTitleVars,
+  items = defaultCitizenNav,
+  portalSubtitleKey = "brand.citizenSubtitle",
+  notificationsHref = "/notifications",
+  unreadNotifications = UNREAD_NOTIFICATIONS_COUNT,
+  footerLabelKey = "common.footerCitizen",
+  footerNoticeKey = "common.sidebarNoticeCitizen",
+}: DashboardShellProps) {
+  const pathname = usePathname();
+  const { t } = useI18n();
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+
+  const computedActiveKey = activeKey ?? resolveCitizenNavKey(pathname);
+  const resolvedPageTitle = pageTitle ?? t(pageTitleKey, pageTitleVars);
+
   useEffect(() => {
     if (!sidebarOpen) return;
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -30,26 +66,29 @@ export default function DashboardShell({ citizen, children }: DashboardShellProp
     };
   }, [sidebarOpen]);
 
-  const handleNavigate = (key: NavKey): void => {
-    setActiveKey(key);
-    setSidebarOpen(false);
-  };
-
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-app-bg text-fg">
       <Sidebar
-        items={navItems}
-        activeKey={activeKey}
+        items={items}
+        activeKey={computedActiveKey}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        onNavigate={handleNavigate}
+        portalSubtitleKey={portalSubtitleKey}
+        footerNoticeKey={footerNoticeKey}
       />
 
       <div className="flex min-h-screen min-w-0 flex-col lg:pl-64">
-        <Topbar citizen={citizen} onMenuClick={() => setSidebarOpen(true)} />
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
-        <footer className="border-t border-slate-200 bg-white/60 px-4 py-4 text-center text-xs text-slate-500 sm:px-6 lg:px-8">
-          © 2026 NEXTCIV · Citizen Grievance Redressal Platform · HackFusion 4
+        <Topbar
+          pageTitle={resolvedPageTitle}
+          unreadNotifications={unreadNotifications}
+          notificationsHref={notificationsHref}
+          onMenuClick={() => setSidebarOpen(true)}
+        />
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {children}
+        </main>
+        <footer className="border-t border-border-subtle bg-surface/70 px-4 py-4 text-center text-xs text-fg-muted sm:px-6 lg:px-8">
+          {t(footerLabelKey)}
         </footer>
       </div>
     </div>

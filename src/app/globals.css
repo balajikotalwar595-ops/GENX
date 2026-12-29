@@ -1,29 +1,178 @@
 @import "tailwindcss";
 
-/* NEXTCIV civic design tokens */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* NEXTCIV balanced semantic design tokens */
 @theme {
-  --color-brand-50: #eef5ff;
-  --color-brand-100: #d9e8ff;
-  --color-brand-200: #bcd7ff;
-  --color-brand-300: #8ebdff;
-  --color-brand-400: #5998fd;
-  --color-brand-500: #3374f8;
-  --color-brand-600: #1d56ed;
-  --color-brand-700: #1642da;
-  --color-brand-800: #1936b0;
-  --color-brand-900: #1a338a;
-  --color-brand-950: #152154;
+  /* Brand Green */
+  --color-brand-50: #eef9f3;
+  --color-brand-100: #d5f0e2;
+  --color-brand-200: #aee0c7;
+  --color-brand-300: #7ac9a5;
+  --color-brand-400: #3fb381;
+  --color-brand-500: #16a36a;
+  --color-brand-600: #087a50;
+  --color-brand-700: #066341;
+  --color-brand-800: #084e35;
+  --color-brand-900: #093f2c;
+  --color-brand-950: #052419;
 
-  --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  /* Semantic accents */
+  --color-warning-500: #f59e0b;
+  --color-info-500: #2685c7;
+  --color-danger-500: #dc2626;
 
-  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.06);
+  /* Latin + Devanagari-capable system fallbacks (local fonts planned under src/fonts/) */
+  --font-sans:
+    "Inter", "Segoe UI", "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", "Mangal",
+    ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 }
 
-html,
-body {
-  @apply bg-slate-50 text-slate-800 antialiased;
+:root {
+  color-scheme: light;
+  --app-bg: #f7faf8;
+  --surface: #ffffff;
+  --surface-elevated: #f1f6f3;
+  --surface-subtle: #eaf1ed;
+  --border-color: #e3ebe6;
+  --border-strong: #c8d6ce;
+  --text-primary: #102019;
+  --text-secondary: #3f574b;
+  --text-muted: #566e62;
+
+  /* Green accent surface */
+  --accent-soft: #eef9f3;
+  --accent-text: #066341;
+  --accent-ring: #bce3ce;
+
+  /* Blue — info, links, in-progress (#2685C7 base) */
+  --info-solid: #2685c7;
+  --info-soft: #edf6fc;
+  --info-text: #175c8c;
+  --info-ring: #bdddf4;
+
+  /* Orange — pending, warnings, attention (#F59E0B base) */
+  --warning-solid: #f59e0b;
+  --warning-soft: #fff8e6;
+  --warning-text: #8c4a06;
+  --warning-ring: #f7d996;
+
+  /* Red — errors, rejected, destructive (#DC2626 base) */
+  --danger-solid: #dc2626;
+  --danger-soft: #fef2f2;
+  --danger-text: #b91c1c;
+  --danger-ring: #f7c0c0;
+
+  --shadow-card: 0 1px 2px 0 rgb(16 32 25 / 0.04), 0 1px 3px 0 rgb(16 32 25 / 0.06);
+  --shadow-elevated: 0 10px 25px -5px rgb(16 32 25 / 0.1), 0 4px 10px -6px rgb(16 32 25 / 0.08);
+}
+
+.dark {
+  color-scheme: dark;
+  --app-bg: #0b1712;
+  --surface: #10251d;
+  --surface-elevated: #172c22;
+  --surface-subtle: #132920;
+  --border-color: #294436;
+  --border-strong: #395c4a;
+  --text-primary: #edf5f0;
+  --text-secondary: #b7c9be;
+  --text-muted: #8ea798;
+
+  /* Green accent surface */
+  --accent-soft: #133526;
+  --accent-text: #6ee7b7;
+  --accent-ring: #1f5940;
+
+  /* Blue — info, links, in-progress */
+  --info-solid: #3a9be0;
+  --info-soft: #112a3d;
+  --info-text: #82ccf7;
+  --info-ring: #204d6f;
+
+  /* Orange — pending, warnings, attention */
+  --warning-solid: #f59e0b;
+  --warning-soft: #30240f;
+  --warning-text: #fcd37d;
+  --warning-ring: #5f4316;
+
+  /* Red — errors, rejected, destructive */
+  --danger-solid: #ef4444;
+  --danger-soft: #331618;
+  --danger-text: #fca5a5;
+  --danger-ring: #68282b;
+
+  --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.35), 0 1px 3px 0 rgb(0 0 0 / 0.25);
+  --shadow-elevated: 0 14px 32px -6px rgb(0 0 0 / 0.55), 0 6px 14px -6px rgb(0 0 0 / 0.4);
+}
+
+@theme inline {
+  --color-app-bg: var(--app-bg);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-border-subtle: var(--border-color);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--text-primary);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-muted: var(--text-muted);
+
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-accent-ring: var(--accent-ring);
+
+  --color-info-solid: var(--info-solid);
+  --color-info-soft: var(--info-soft);
+  --color-info-text: var(--info-text);
+  --color-info-ring: var(--info-ring);
+
+  --color-warning-solid: var(--warning-solid);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning-text);
+  --color-warning-ring: var(--warning-ring);
+
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-text: var(--danger-text);
+  --color-danger-ring: var(--danger-ring);
+
+  --shadow-card: var(--shadow-card);
+  --shadow-elevated: var(--shadow-elevated);
+}
+
+html {
+  background-color: var(--app-bg);
+  color: var(--text-primary);
+}
+
+/* Hide body briefly only when returning users chose hi/mr so no English flash appears before hydration sync. */
+html[data-locale-pending="1"] body {
+  visibility: hidden;
 }
 
 body {
+  background-color: var(--app-bg);
+  color: var(--text-primary);
   overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 9999px;
 }

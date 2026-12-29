@@ -1,11 +1,26 @@
+"use client";
+
 import { cn } from "@/lib/format";
+import { useI18n } from "@/i18n/provider";
 import type { ComplaintStatus } from "@/types/dashboard";
 
 const STATUS_STYLES: Record<ComplaintStatus, { badge: string; dot: string }> = {
-  Pending: { badge: "bg-amber-50 text-amber-700 ring-amber-200", dot: "bg-amber-500" },
-  "In Progress": { badge: "bg-sky-50 text-sky-700 ring-sky-200", dot: "bg-sky-500" },
-  Resolved: { badge: "bg-emerald-50 text-emerald-700 ring-emerald-200", dot: "bg-emerald-500" },
-  Rejected: { badge: "bg-rose-50 text-rose-700 ring-rose-200", dot: "bg-rose-500" },
+  Pending: {
+    badge: "bg-warning-soft text-warning-text ring-warning-ring",
+    dot: "bg-warning-solid",
+  },
+  "In Progress": {
+    badge: "bg-info-soft text-info-text ring-info-ring",
+    dot: "bg-info-solid",
+  },
+  Resolved: {
+    badge: "bg-accent-soft text-accent-text ring-accent-ring",
+    dot: "bg-brand-500",
+  },
+  Rejected: {
+    badge: "bg-danger-soft text-danger-text ring-danger-ring",
+    dot: "bg-danger-solid",
+  },
 };
 
 interface StatusBadgeProps {
@@ -13,7 +28,9 @@ interface StatusBadgeProps {
 }
 
 export default function StatusBadge({ status }: StatusBadgeProps) {
+  const { tStatus } = useI18n();
   const style = STATUS_STYLES[status];
+
   return (
     <span
       className={cn(
@@ -22,7 +39,7 @@ export default function StatusBadge({ status }: StatusBadgeProps) {
       )}
     >
       <span className={cn("h-1.5 w-1.5 rounded-full", style.dot)} aria-hidden="true" />
-      {status}
+      {tStatus(status)}
     </span>
   );
 }

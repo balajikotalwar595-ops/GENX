@@ -1,0 +1,278 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Calendar, Eye, FilterX, Layers, Plus } from "lucide-react";
+import StatusBadge from "@/components/dashboard/StatusBadge";
+import PriorityBadge from "@/components/ui/PriorityBadge";
+import Button from "@/components/ui/Button";
+import EmptyState from "@/components/ui/EmptyState";
+import { SearchInput, SelectFilter } from "@/components/ui/SearchAndFilters";
+import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
+import { formatDate } from "@/lib/format";
+import { useI18n } from "@/i18n/provider";
+import type { ComplaintDetail } from "@/types/dashboard";
+
+interface ComplaintsExplorerProps {
+  complaints: ComplaintDetail[];
+}
+
+export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerProps) {
+  const { t, tCategory, locale } = useI18n();
+  const searchParams = useSearchParams();
+  const initialQuery = searchParams.get("q") ?? "";
+
+  const [query, setQuery] = useState<string>(initialQuery);
+  const [status, setStatus] = useState<string>("all");
+  const [category, setCategory] = useState<string>("all");
+  const [sort, setSort] = useState<string>("newest");
+
+  const statusOptions = [
+    { value: "all", label: t("complaints.allStatuses") },
+    { value: "Pending", label: t("status.pending") },
+    { value: "In Progress", label: t("status.inProgress") },
+    { value: "Resolved", label: t("status.resolved") },
+    { value: "Rejected", label: t("status.rejected") },
+  ];
+
+  const categoryOptions = [
+    { value: "all", label: t("complaints.allCategories") },
+    ...COMPLAINT_CATEGORIES.map((item) => ({ value: item, label: tCategory(item) })),
+  ];
+
+  const sortOptions = [
+    { value: "newest", label: t("complaints.sortNewest") },
+    { value: "oldest", label: t("complaints.sortOldest") },
+    { value: "id", label: t("complaints.sortId") },
+  ];
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = complaints.filter((item) => {
+      if (status !== "all" && item.status !== status) return false;
+      if (category !== "all" && item.category !== category) return false;
+      if (q) {
+        const haystack =
+          `${item.id} ${item.title} ${item.category} ${item.ward} ${item.incidentRef ?? ""}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sort === "oldest") return a.submittedOn.localeCompare(b.submittedOn);
+      if (sort === "id") return a.id.localeCompare(b.id);
+      return b.submittedOn.localeCompare(a.submittedOn);
+    });
+  }, [complaints, query, status, category, sort]);
+
+  const hasFilters = Boolean(query.trim()) || status !== "all" || category !== "all";
+
+  const clearFilters = (): void => {
+    setQuery("");
+    setStatus("all");
+    setCategory("all");
+    setSort("newest");
+  };
+
+  return (
+    <div className="space-y-5">
+      <section
+        className="rounded-2xl border border-border-subtle bg-surface p-4 shadow-card sm:p-5"
+        aria-label={t("complaints.searchAria")}
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12">
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            placeholder={t("complaints.searchPlaceholder")}
+            ariaLabel={t("complaints.searchAria")}
+            className="md:col-span-2 xl:col-span-5"
+          />
+          <SelectFilter
+            id="citizen-status-filter"
+            label={t("complaints.statusFilterAria")}
+            value={status}
+            onChange={setStatus}
+            options={statusOptions}
+            className="xl:col-span-2"
+          />
+          <SelectFilter
+            id="citizen-category-filter"
+            label={t("complaints.categoryFilterAria")}
+            value={category}
+            onChange={setCategory}
+            options={categoryOptions}
+            className="xl:col-span-3"
+          />
+          <SelectFilter
+            id="citizen-sort"
+            label={t("complaints.sortAria")}
+            value={sort}
+            onChange={setSort}
+            options={sortOptions}
+            className="xl:col-span-2"
+          />
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-fg-muted">
+          <p>{t("complaints.countSummary", { shown: filtered.length, total: complaints.length })}</p>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex items-center gap-1.5 font-medium text-info-text hover:underline"
+            >
+              <FilterX className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("common.clearFilters")}
+            </button>
+          )}
+        </div>
+      </section>
+
+      {filtered.length === 0 ? (
+        <EmptyState
+          title={t("complaints.emptyTitle")}
+          description={t("complaints.emptyDesc")}
+          action={
+            <div className="flex flex-wrap justify-center gap-2.5">
+              <Button variant="secondary" onClick={clearFilters}>
+                {t("common.clearFilters")}
+              </Button>
+              <Button href="/complaints/new">
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                {t("dashboard.submitCta")}
+              </Button>
+            </div>
+          }
+        />
+      ) : (
+        <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[740px] text-left text-sm">
+              <thead className="bg-surface-elevated text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                <tr>
+                  <th scope="col" className="px-5 py-3">
+                    {t("complaints.colTicket")}
+                  </th>
+                  <th scope="col" className="px-5 py-3">
+                    {t("complaints.colIssue")}
+                  </th>
+                  <th scope="col" className="hidden px-5 py-3 lg:table-cell">
+                    {t("complaints.colCategoryWard")}
+                  </th>
+                  <th scope="col" className="px-5 py-3">
+                    {t("complaints.colPriority")}
+                  </th>
+                  <th scope="col" className="px-5 py-3">
+                    {t("dashboard.colSubmitted")}
+                  </th>
+                  <th scope="col" className="px-5 py-3">
+                    {t("dashboard.colStatus")}
+                  </th>
+                  <th scope="col" className="px-5 py-3 text-right">
+                    <span className="sr-only">{t("dashboard.colActions")}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-subtle">
+                {filtered.map((item) => (
+                  <tr
+                    key={item.id}
+                    className="transition-colors hover:bg-surface-elevated/60"
+                  >
+                    <td className="whitespace-nowrap px-5 py-4">
+                      <span className="block font-mono text-xs font-semibold text-info-text">
+                        {item.id}
+                      </span>
+                      {item.incidentRef && (
+                        <span className="mt-1 inline-flex items-center gap-1 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-muted">
+                          <Layers className="h-2.5 w-2.5" aria-hidden="true" />
+                          {item.incidentRef}
+                        </span>
+                      )}
+                    </td>
+                    <td className="max-w-[260px] px-5 py-4">
+                      <p className="truncate font-medium text-fg" title={item.title}>
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-fg-muted lg:hidden">
+                        {tCategory(item.category)} · {item.ward}
+                      </p>
+                    </td>
+                    <td className="hidden px-5 py-4 lg:table-cell">
+                      <p className="text-sm text-fg-secondary">{tCategory(item.category)}</p>
+                      <p className="mt-0.5 text-xs text-fg-muted">{item.ward}</p>
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-4">
+                      <PriorityBadge priority={item.priority} />
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-4 text-fg-secondary">
+                      <time dateTime={item.submittedOn}>{formatDate(item.submittedOn, locale)}</time>
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-4">
+                      <StatusBadge status={item.status} />
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-4 text-right">
+                      <Button
+                        href={`/complaints/${item.id}`}
+                        variant="secondary"
+                        size="sm"
+                        ariaLabel={`${t("common.viewDetails")} ${item.id}`}
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        {t("common.details")}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <ul className="divide-y divide-border-subtle md:hidden">
+            {filtered.map((item) => (
+              <li key={item.id} className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-xs font-semibold text-info-text">
+                      {item.id}
+                    </span>
+                    <PriorityBadge priority={item.priority} />
+                  </div>
+                  <StatusBadge status={item.status} />
+                </div>
+
+                <div>
+                  <p className="font-medium leading-snug text-fg">{item.title}</p>
+                  <p className="mt-1 text-xs text-fg-muted">
+                    {tCategory(item.category)} · {item.ward}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-fg-muted">
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                      <time dateTime={item.submittedOn}>
+                        {formatDate(item.submittedOn, locale)}
+                      </time>
+                    </span>
+                    {item.incidentRef && (
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px]">
+                        <Layers className="h-3 w-3 text-info-text" aria-hidden="true" />
+                        {item.incidentRef}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <Button href={`/complaints/${item.id}`} variant="secondary" size="sm" className="w-full">
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t("common.viewDetails")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
