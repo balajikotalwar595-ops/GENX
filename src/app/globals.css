@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+/* NEXTCIV civic design tokens */
+@theme {
+  --color-brand-50: #eef5ff;
+  --color-brand-100: #d9e8ff;
+  --color-brand-200: #bcd7ff;
+  --color-brand-300: #8ebdff;
+  --color-brand-400: #5998fd;
+  --color-brand-500: #3374f8;
+  --color-brand-600: #1d56ed;
+  --color-brand-700: #1642da;
+  --color-brand-800: #1936b0;
+  --color-brand-900: #1a338a;
+  --color-brand-950: #152154;
+
+  --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+
+  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.06);
+}
+
+html,
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+}
+
+body {
+  overflow-x: hidden;
+}
