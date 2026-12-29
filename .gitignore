@@ -12,3 +12,8 @@ next-env.d.ts
 
 # Prisma local environment
 .env.local
+
+# AI coding agent generated files
+.agents/
+.claude/
+.windsurf/
