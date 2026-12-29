@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Bell, Menu, UserRound } from "lucide-react";
+import { Bell, Globe2, Menu, UserRound } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import ThemeToggle from "@/components/theme/ThemeToggle";
+import { LOCALE_OPTIONS, type Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/provider";
 
 interface TopbarProps {
@@ -19,7 +20,7 @@ export default function Topbar({
   notificationsHref,
   onMenuClick,
 }: TopbarProps) {
-  const { t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const { user } = useAuth();
   const userInitial = (user?.displayName || user?.email || "").trim().charAt(0).toUpperCase();
 
@@ -41,6 +42,26 @@ export default function Topbar({
         </h1>
 
         <div className="flex shrink-0 items-center gap-2">
+          {/* Language selector */}
+          <div className="relative flex shrink-0 items-center">
+            <Globe2
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-info-text"
+              aria-hidden="true"
+            />
+            <select
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as Locale)}
+              aria-label={t("officerOps.languageAria")}
+              className="h-10 rounded-lg border border-border-subtle bg-surface pl-8 pr-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+            >
+              {LOCALE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code} lang={opt.code}>
+                  {opt.nativeLabel}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <ThemeToggle />
 
           {notificationsHref && (

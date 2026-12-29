@@ -52,6 +52,9 @@ export interface ComplaintDetail extends Complaint {
     lat: number;
     lng: number;
   };
+  submittedByName?: string;
+  submittedByEmail?: string;
+  submittedAt?: string;
 }
 
 export interface IncidentSuggestionGroup {

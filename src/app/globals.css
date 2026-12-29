@@ -4,18 +4,18 @@
 
 /* NEXTCIV balanced semantic design tokens */
 @theme {
-  /* Brand Green */
-  --color-brand-50: #eef9f3;
-  --color-brand-100: #d5f0e2;
-  --color-brand-200: #aee0c7;
-  --color-brand-300: #7ac9a5;
-  --color-brand-400: #3fb381;
-  --color-brand-500: #16a36a;
-  --color-brand-600: #087a50;
-  --color-brand-700: #066341;
-  --color-brand-800: #084e35;
-  --color-brand-900: #093f2c;
-  --color-brand-950: #052419;
+  /* Brand Ocean Sky Blue */
+  --color-brand-50: #f0f9ff;
+  --color-brand-100: #e0f2fe;
+  --color-brand-200: #bae6fd;
+  --color-brand-300: #7dd3fc;
+  --color-brand-400: #38bdf8;
+  --color-brand-500: #0ea5e9;
+  --color-brand-600: #0284c7;
+  --color-brand-700: #0369a1;
+  --color-brand-800: #075985;
+  --color-brand-900: #0c4a6e;
+  --color-brand-950: #082f49;
 
   /* Semantic accents */
   --color-warning-500: #f59e0b;
@@ -30,20 +30,20 @@
 
 :root {
   color-scheme: light;
-  --app-bg: #f7faf8;
+  --app-bg: #f8fafc;
   --surface: #ffffff;
-  --surface-elevated: #f1f6f3;
-  --surface-subtle: #eaf1ed;
-  --border-color: #e3ebe6;
-  --border-strong: #c8d6ce;
-  --text-primary: #102019;
-  --text-secondary: #3f574b;
-  --text-muted: #566e62;
+  --surface-elevated: #f1f5f9;
+  --surface-subtle: #eaf1f8;
+  --border-color: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
 
-  /* Green accent surface */
-  --accent-soft: #eef9f3;
-  --accent-text: #066341;
-  --accent-ring: #bce3ce;
+  /* Ocean Sky Blue accent surface */
+  --accent-soft: #f0f9ff;
+  --accent-text: #0369a1;
+  --accent-ring: #bae6fd;
 
   /* Blue — info, links, in-progress (#2685C7 base) */
   --info-solid: #2685c7;
@@ -69,41 +69,55 @@
 
 .dark {
   color-scheme: dark;
-  --app-bg: #0b1712;
-  --surface: #10251d;
-  --surface-elevated: #172c22;
-  --surface-subtle: #132920;
-  --border-color: #294436;
-  --border-strong: #395c4a;
-  --text-primary: #edf5f0;
-  --text-secondary: #b7c9be;
-  --text-muted: #8ea798;
+  /* One Dark inspired neutral dark palette — easy on the eyes */
+  --app-bg: #1e222a;
+  --surface: #282c34;
+  --surface-elevated: #2f343f;
+  --surface-subtle: #23272e;
+  --border-color: #383e4a;
+  --border-strong: #4b5263;
+  --text-primary: #dce0e8;
+  --text-secondary: #abb2bf;
+  --text-muted: #7f848e;
 
-  /* Green accent surface */
-  --accent-soft: #133526;
-  --accent-text: #6ee7b7;
-  --accent-ring: #1f5940;
+  /* Light blue brand palette in dark mode (replaces green buttons & accents) */
+  --color-brand-50: #eff8ff;
+  --color-brand-100: #dbeeff;
+  --color-brand-200: #bfe0ff;
+  --color-brand-300: #93ccfd;
+  --color-brand-400: #7cc4fa;
+  --color-brand-500: #56b0f5;
+  --color-brand-600: #3b9ae8;
+  --color-brand-700: #2b83cf;
+  --color-brand-800: #246aa8;
+  --color-brand-900: #215787;
+  --color-brand-950: #173654;
 
-  /* Blue — info, links, in-progress */
-  --info-solid: #3a9be0;
-  --info-soft: #112a3d;
-  --info-text: #82ccf7;
-  --info-ring: #204d6f;
+  /* Soft light-blue accent surface */
+  --accent-soft: #1f2f40;
+  --accent-text: #7cc4fa;
+  --accent-ring: #2f4d6b;
 
-  /* Orange — pending, warnings, attention */
-  --warning-solid: #f59e0b;
-  --warning-soft: #30240f;
-  --warning-text: #fcd37d;
-  --warning-ring: #5f4316;
+  /* Blue — info, links, in-progress (One Dark blue) */
+  --info-solid: #61afef;
+  --info-soft: #232e3b;
+  --info-text: #7ec3f7;
+  --info-ring: #334861;
 
-  /* Red — errors, rejected, destructive */
-  --danger-solid: #ef4444;
-  --danger-soft: #331618;
-  --danger-text: #fca5a5;
-  --danger-ring: #68282b;
+  /* Amber — pending, warnings, attention (One Dark gold) */
+  --warning-solid: #e5c07b;
+  --warning-soft: #332d22;
+  --warning-text: #e5c07b;
+  --warning-ring: #524632;
 
-  --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.35), 0 1px 3px 0 rgb(0 0 0 / 0.25);
-  --shadow-elevated: 0 14px 32px -6px rgb(0 0 0 / 0.55), 0 6px 14px -6px rgb(0 0 0 / 0.4);
+  /* Red — errors, rejected, destructive (One Dark coral) */
+  --danger-solid: #e06c75;
+  --danger-soft: #342326;
+  --danger-text: #e88990;
+  --danger-ring: #563338;
+
+  --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.25), 0 1px 3px 0 rgb(0 0 0 / 0.18);
+  --shadow-elevated: 0 14px 32px -6px rgb(0 0 0 / 0.45), 0 6px 14px -6px rgb(0 0 0 / 0.32);
 }
 
 @theme inline {
@@ -156,6 +170,28 @@ body {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Restore pointer hand cursor on interactive controls (Tailwind v4 sets default cursor on buttons) */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled),
+  summary,
+  input[type="button"]:not(:disabled),
+  input[type="submit"]:not(:disabled),
+  input[type="reset"]:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"][aria-disabled="true"],
+  select:disabled {
+    cursor: not-allowed;
+  }
 }
 
 :focus-visible {

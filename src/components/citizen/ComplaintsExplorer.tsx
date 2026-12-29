@@ -1,14 +1,21 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Calendar, Eye, FilterX, Layers, Plus } from "lucide-react";
+import { Calendar, Eye, FilterX, Layers, Plus, Trash2 } from "lucide-react";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import Button from "@/components/ui/Button";
+import Dialog from "@/components/ui/Dialog";
 import EmptyState from "@/components/ui/EmptyState";
 import { SearchInput, SelectFilter } from "@/components/ui/SearchAndFilters";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
+import {
+  deleteSubmittedComplaint,
+  hideSampleComplaint,
+  loadDeletedSampleIds,
+  loadSubmittedComplaints,
+} from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { ComplaintDetail } from "@/types/dashboard";
@@ -22,10 +29,53 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get("q") ?? "";
 
+  const [submittedComplaints, setSubmittedComplaints] = useState<ComplaintDetail[]>([]);
+  const [deletedSampleIds, setDeletedSampleIds] = useState<string[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<ComplaintDetail | null>(null);
   const [query, setQuery] = useState<string>(initialQuery);
   const [status, setStatus] = useState<string>("all");
   const [category, setCategory] = useState<string>("all");
   const [sort, setSort] = useState<string>("newest");
+
+  useEffect(() => {
+    setSubmittedComplaints(loadSubmittedComplaints());
+    setDeletedSampleIds(loadDeletedSampleIds());
+  }, []);
+
+  const submittedIdSet = useMemo(
+    () => new Set(submittedComplaints.map((item) => item.id)),
+    [submittedComplaints],
+  );
+
+  const visibleComplaints = useMemo(() => {
+    const deletedSet = new Set(deletedSampleIds);
+    const seen = new Set<string>();
+    const merged: ComplaintDetail[] = [];
+
+    for (const item of submittedComplaints) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    for (const item of complaints) {
+      if (!deletedSet.has(item.id) && !seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [submittedComplaints, complaints, deletedSampleIds]);
+
+  const handleConfirmDelete = (): void => {
+    if (!pendingDelete) return;
+    if (submittedIdSet.has(pendingDelete.id)) {
+      setSubmittedComplaints(deleteSubmittedComplaint(pendingDelete.id));
+    } else {
+      setDeletedSampleIds(hideSampleComplaint(pendingDelete.id));
+    }
+    setPendingDelete(null);
+  };
 
   const statusOptions = [
     { value: "all", label: t("complaints.allStatuses") },
@@ -48,7 +98,7 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = complaints.filter((item) => {
+    const list = visibleComplaints.filter((item) => {
       if (status !== "all" && item.status !== status) return false;
       if (category !== "all" && item.category !== category) return false;
       if (q) {
@@ -64,7 +114,7 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
       if (sort === "id") return a.id.localeCompare(b.id);
       return b.submittedOn.localeCompare(a.submittedOn);
     });
-  }, [complaints, query, status, category, sort]);
+  }, [visibleComplaints, query, status, category, sort]);
 
   const hasFilters = Boolean(query.trim()) || status !== "all" || category !== "all";
 
@@ -116,7 +166,7 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-fg-muted">
-          <p>{t("complaints.countSummary", { shown: filtered.length, total: complaints.length })}</p>
+          <p>{t("complaints.countSummary", { shown: filtered.length, total: visibleComplaints.length })}</p>
           {hasFilters && (
             <button
               type="button"
@@ -214,15 +264,30 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
                       <StatusBadge status={item.status} />
                     </td>
                     <td className="whitespace-nowrap px-5 py-4 text-right">
-                      <Button
-                        href={`/complaints/${item.id}`}
-                        variant="secondary"
-                        size="sm"
-                        ariaLabel={`${t("common.viewDetails")} ${item.id}`}
-                      >
-                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        {t("common.details")}
-                      </Button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <Button
+                          href={
+                            submittedIdSet.has(item.id)
+                              ? `/track?id=${encodeURIComponent(item.id)}`
+                              : `/complaints/${item.id}`
+                          }
+                          variant="secondary"
+                          size="sm"
+                          ariaLabel={`${t("common.viewDetails")} ${item.id}`}
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          {t("common.details")}
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete(item)}
+                          aria-label={`Delete complaint ${item.id}`}
+                          title="Delete complaint"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface text-fg-muted transition-colors hover:border-danger-ring hover:bg-danger-soft hover:text-danger-text"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -264,15 +329,65 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
                   </div>
                 </div>
 
-                <Button href={`/complaints/${item.id}`} variant="secondary" size="sm" className="w-full">
-                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t("common.viewDetails")}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    href={
+                      submittedIdSet.has(item.id)
+                        ? `/track?id=${encodeURIComponent(item.id)}`
+                        : `/complaints/${item.id}`
+                    }
+                    variant="secondary"
+                    size="sm"
+                    className="flex-1"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t("common.viewDetails")}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDelete(item)}
+                    aria-label={`Delete complaint ${item.id}`}
+                    title="Delete complaint"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-danger-ring bg-danger-soft px-3 text-xs font-semibold text-danger-text transition-colors hover:opacity-90"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Delete
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         </section>
       )}
+
+      <Dialog
+        open={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        title="Delete Complaint?"
+        description="This complaint will be removed from your My Complaints list."
+      >
+        {pendingDelete && (
+          <div className="space-y-4 text-sm text-fg-secondary">
+            <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs">
+              <p className="font-mono font-semibold text-info-text">{pendingDelete.id}</p>
+              <p className="mt-1 font-semibold text-fg">{pendingDelete.title}</p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <Button type="button" variant="secondary" onClick={() => setPendingDelete(null)}>
+                Cancel
+              </Button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-danger-solid px-4 text-sm font-semibold text-white transition-colors hover:opacity-90"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Delete
+              </button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }

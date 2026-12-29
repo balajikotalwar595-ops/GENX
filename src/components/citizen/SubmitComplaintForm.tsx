@@ -1,16 +1,42 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent } from "react";
-import { CheckCircle2, FileImage, MapPin, Paperclip, ShieldAlert, Trash2 } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from "react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  FileImage,
+  FileText,
+  MapPin,
+  Paperclip,
+  Plus,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import { FormField, SelectInput, TextArea, TextInput } from "@/components/ui/FormField";
 import CurrentLocationInput, { type GeoCoordinates } from "@/components/ui/CurrentLocationInput";
 import LocationPreviewMap from "./LocationPreviewMap";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
+import { saveSubmittedComplaint } from "@/lib/complaintStore";
 import { formatFileSize } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
-import type { ComplaintCategory, ComplaintPriority } from "@/types/dashboard";
+import type {
+  ComplaintCategory,
+  ComplaintDetail,
+  ComplaintPriority,
+  EvidencePreview,
+} from "@/types/dashboard";
 
 const WARD_COORDS: Record<string, { lat: number; lng: number }> = {
   "Ward 3 – Civil Lines": { lat: 19.086, lng: 72.874 },
@@ -21,11 +47,21 @@ const WARD_COORDS: Record<string, { lat: number; lng: number }> = {
   "Ward 14 – MG Road": { lat: 19.069, lng: 72.871 },
 };
 
+const MAX_FILES = 4;
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+]);
+
 interface SelectedEvidenceFile {
   id: string;
   name: string;
   type: string;
   size: number;
+  previewUrl?: string;
 }
 
 interface FormErrors {
@@ -38,6 +74,7 @@ interface FormErrors {
 
 export default function SubmitComplaintForm() {
   const { t, tCategory, tPriority } = useI18n();
+  const { user } = useAuth();
   const [title, setTitle] = useState<string>("");
   const [category, setCategory] = useState<ComplaintCategory | "">("");
   const [priority, setPriority] = useState<ComplaintPriority>("Medium");
@@ -47,26 +84,109 @@ export default function SubmitComplaintForm() {
   const [landmark, setLandmark] = useState<string>("");
   const [geoCoords, setGeoCoords] = useState<GeoCoordinates | null>(null);
   const [files, setFiles] = useState<SelectedEvidenceFile[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<boolean>(false);
   const [errors, setErrors] = useState<FormErrors>({});
-  const [reviewDialogOpen, setReviewDialogOpen] = useState<boolean>(false);
+  const [submittedRecord, setSubmittedRecord] = useState<ComplaintDetail | null>(null);
+  const [copiedId, setCopiedId] = useState<boolean>(false);
+  const filesRef = useRef<SelectedEvidenceFile[]>([]);
+
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+
+  // Revoke any object URLs on unmount to avoid memory leaks.
+  useEffect(() => {
+    return () => {
+      for (const file of filesRef.current) {
+        if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+      }
+    };
+  }, []);
 
   const selectedCoords = geoCoords ?? WARD_COORDS[ward] ?? { lat: 19.076, lng: 72.8777 };
 
+  const addSelectedFiles = (incoming: File[]): void => {
+    setFileError(null);
+    if (incoming.length === 0) return;
+
+    const remainingSlots = MAX_FILES - files.length;
+    if (remainingSlots <= 0) {
+      setFileError(`Maximum ${MAX_FILES} files allowed.`);
+      return;
+    }
+
+    const rejectedReasons: string[] = [];
+    const accepted: SelectedEvidenceFile[] = [];
+
+    for (const file of incoming) {
+      if (accepted.length >= remainingSlots) {
+        rejectedReasons.push(`Only ${MAX_FILES} files can be attached.`);
+        break;
+      }
+      if (file.type && !ALLOWED_MIME_TYPES.has(file.type)) {
+        rejectedReasons.push(`${file.name}: unsupported format (use JPG, PNG, WebP, or PDF).`);
+        continue;
+      }
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        rejectedReasons.push(`${file.name}: exceeds 5 MB limit.`);
+        continue;
+      }
+      const isImage = file.type.startsWith("image/");
+      accepted.push({
+        id: `${file.name}-${file.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name,
+        type: file.type || "application/octet-stream",
+        size: file.size,
+        previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+      });
+    }
+
+    if (accepted.length > 0) {
+      setFiles((prev) => [...prev, ...accepted].slice(0, MAX_FILES));
+    }
+    if (rejectedReasons.length > 0) {
+      setFileError(rejectedReasons[0]);
+    }
+  };
+
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
-    const selected = Array.from(event.target.files ?? []);
-    if (selected.length === 0) return;
-    const mapped: SelectedEvidenceFile[] = selected.slice(0, 4).map((file, idx) => ({
-      id: `${file.name}-${file.size}-${idx}`,
-      name: file.name,
-      type: file.type || "unknown",
-      size: file.size,
-    }));
-    setFiles((prev) => [...prev, ...mapped].slice(0, 4));
+    addSelectedFiles(Array.from(event.target.files ?? []));
     event.target.value = "";
   };
 
+  const handleDragOver = (event: DragEvent<HTMLLabelElement>): void => {
+    event.preventDefault();
+    setDragging(true);
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLLabelElement>): void => {
+    event.preventDefault();
+    setDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLLabelElement>): void => {
+    event.preventDefault();
+    setDragging(false);
+    addSelectedFiles(Array.from(event.dataTransfer.files ?? []));
+  };
+
   const removeFile = (id: string): void => {
-    setFiles((prev) => prev.filter((item) => item.id !== id));
+    setFileError(null);
+    setFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const clearFieldError = (field: keyof FormErrors): void => {
+    setErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
   };
 
   const validate = (): FormErrors => {
@@ -79,15 +199,62 @@ export default function SubmitComplaintForm() {
     return next;
   };
 
+  const focusFirstError = (validationErrors: FormErrors): void => {
+    const order: Array<{ key: keyof FormErrors; elementId: string }> = [
+      { key: "title", elementId: "complaint-title" },
+      { key: "category", elementId: "complaint-category" },
+      { key: "description", elementId: "complaint-description" },
+      { key: "ward", elementId: "complaint-ward" },
+      { key: "location", elementId: "complaint-location" },
+    ];
+    const first = order.find((item) => validationErrors[item.key]);
+    if (!first) return;
+    const el = document.getElementById(first.elementId);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus();
+    }
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const validationErrors = validate();
     setErrors(validationErrors);
-    if (Object.keys(validationErrors).length > 0) return;
-    setReviewDialogOpen(true);
+    if (Object.keys(validationErrors).length > 0) {
+      focusFirstError(validationErrors);
+      return;
+    }
+
+    const evidence: EvidencePreview[] = files.map((file) => ({
+      id: file.id,
+      fileName: file.name,
+      kind: file.type.startsWith("image/") ? "Photo" : "Document",
+      sizeLabel: formatFileSize(file.size),
+      note: "Attached by citizen during complaint submission.",
+    }));
+
+    const created = saveSubmittedComplaint({
+      title,
+      category: category as ComplaintCategory,
+      priority,
+      description,
+      ward,
+      location,
+      landmark,
+      coordinates: { lat: selectedCoords.lat, lng: selectedCoords.lng },
+      evidence,
+      submittedByName: user?.displayName ?? undefined,
+      submittedByEmail: user?.email ?? undefined,
+    });
+
+    setCopiedId(false);
+    setSubmittedRecord(created);
   };
 
   const resetForm = (): void => {
+    for (const file of files) {
+      if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+    }
     setTitle("");
     setCategory("");
     setPriority("Medium");
@@ -97,8 +264,21 @@ export default function SubmitComplaintForm() {
     setLandmark("");
     setGeoCoords(null);
     setFiles([]);
+    setFileError(null);
     setErrors({});
-    setReviewDialogOpen(false);
+    setCopiedId(false);
+    setSubmittedRecord(null);
+  };
+
+  const handleCopyTicketId = async (): Promise<void> => {
+    if (!submittedRecord) return;
+    try {
+      await navigator.clipboard.writeText(submittedRecord.id);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   return (
@@ -127,7 +307,10 @@ export default function SubmitComplaintForm() {
                 <TextInput
                   id="complaint-title"
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (e.target.value.trim().length >= 5) clearFieldError("title");
+                  }}
                   maxLength={160}
                   placeholder={t("submit.titlePlaceholder")}
                   required
@@ -144,7 +327,11 @@ export default function SubmitComplaintForm() {
                   <SelectInput
                     id="complaint-category"
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as ComplaintCategory | "")}
+                    onChange={(e) => {
+                      const val = e.target.value as ComplaintCategory | "";
+                      setCategory(val);
+                      if (val) clearFieldError("category");
+                    }}
                     required
                   >
                     <option value="">{t("submit.categoryPlaceholder")}</option>
@@ -184,7 +371,10 @@ export default function SubmitComplaintForm() {
                 <TextArea
                   id="complaint-description"
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    if (e.target.value.trim().length >= 20) clearFieldError("description");
+                  }}
                   maxLength={5000}
                   rows={5}
                   placeholder={t("submit.descPlaceholder")}
@@ -216,7 +406,10 @@ export default function SubmitComplaintForm() {
                   <SelectInput
                     id="complaint-ward"
                     value={ward}
-                    onChange={(e) => setWard(e.target.value)}
+                    onChange={(e) => {
+                      setWard(e.target.value);
+                      if (e.target.value) clearFieldError("ward");
+                    }}
                     required
                   >
                     {WARD_OPTIONS.map((item) => (
@@ -241,7 +434,10 @@ export default function SubmitComplaintForm() {
                 id="complaint-location"
                 label={t("submit.addressLabel")}
                 value={location}
-                onChange={setLocation}
+                onChange={(val) => {
+                  setLocation(val);
+                  if (val.trim().length >= 4) clearFieldError("location");
+                }}
                 coordinates={geoCoords}
                 onCoordinatesChange={setGeoCoords}
                 placeholder={t("submit.addressPlaceholder")}
@@ -280,7 +476,14 @@ export default function SubmitComplaintForm() {
             <div className="mt-5 space-y-4">
               <label
                 htmlFor="evidence-input"
-                className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-border-strong bg-surface-elevated/60 px-4 py-8 text-center transition-colors hover:border-brand-500 hover:bg-accent-soft/40"
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition-colors ${
+                  dragging
+                    ? "border-brand-500 bg-accent-soft/70"
+                    : "border-border-strong bg-surface-elevated/60 hover:border-brand-500 hover:bg-accent-soft/40"
+                }`}
               >
                 <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-info-text ring-1 ring-border-subtle">
                   <Paperclip className="h-5 w-5" aria-hidden="true" />
@@ -288,7 +491,9 @@ export default function SubmitComplaintForm() {
                 <span className="mt-3 text-sm font-semibold text-fg">
                   {t("submit.filePickerTitle")}
                 </span>
-                <span className="mt-1 text-xs text-fg-muted">{t("submit.filePickerHint")}</span>
+                <span className="mt-1 text-xs text-fg-muted">
+                  {t("submit.filePickerHint")} ({files.length}/{MAX_FILES})
+                </span>
                 <input
                   id="evidence-input"
                   type="file"
@@ -299,12 +504,37 @@ export default function SubmitComplaintForm() {
                 />
               </label>
 
+              {fileError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-danger-ring bg-danger-soft px-3.5 py-2.5 text-xs text-danger-text"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{fileError}</span>
+                </div>
+              )}
+
               {files.length > 0 && (
                 <ul className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-surface">
                   {files.map((file) => (
                     <li key={file.id} className="flex items-center justify-between gap-3 px-4 py-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        <FileImage className="h-4 w-4 shrink-0 text-info-text" aria-hidden="true" />
+                        {file.previewUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={file.previewUrl}
+                            alt={file.name}
+                            className="h-10 w-10 shrink-0 rounded-lg border border-border-subtle object-cover"
+                          />
+                        ) : file.type === "application/pdf" ? (
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-elevated text-info-text">
+                            <FileText className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        ) : (
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-elevated text-info-text">
+                            <FileImage className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        )}
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-fg">{file.name}</p>
                           <p className="text-xs text-fg-muted">
@@ -386,13 +616,16 @@ export default function SubmitComplaintForm() {
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 {t("submit.submitButton")}
               </Button>
-              <Button variant="secondary" className="w-full" onClick={resetForm}>
+              <Button type="button" variant="secondary" className="w-full" onClick={resetForm}>
                 {t("submit.clearButton")}
               </Button>
             </div>
 
             <p className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-fg-muted">
-              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-solid" aria-hidden="true" />
+              <ShieldAlert
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-solid"
+                aria-hidden="true"
+              />
               {t("submit.noApiNote")}
             </p>
           </section>
@@ -400,28 +633,64 @@ export default function SubmitComplaintForm() {
       </form>
 
       <Dialog
-        open={reviewDialogOpen}
-        onClose={() => setReviewDialogOpen(false)}
-        title={t("submit.dialogTitle")}
-        description={t("submit.dialogDesc")}
+        open={submittedRecord !== null}
+        onClose={() => setSubmittedRecord(null)}
+        title="Complaint Registered Successfully"
+        description="Your complaint has been saved with a unique tracking ID."
       >
-        <div className="space-y-4 text-sm text-fg-secondary">
-          <p className="leading-relaxed">{t("submit.dialogBody")}</p>
-          <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs">
-            <p className="font-semibold text-fg">{title}</p>
-            <p className="mt-1 text-fg-muted">
-              {category ? tCategory(category) : ""} · {ward} · {tPriority(priority)}
-            </p>
+        {submittedRecord && (
+          <div className="space-y-4 text-sm text-fg-secondary">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-accent-ring bg-accent-soft px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  Complaint Ticket ID
+                </p>
+                <p className="mt-0.5 font-mono text-base font-bold text-accent-text">
+                  {submittedRecord.id}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyTicketId}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-surface-elevated"
+              >
+                {copiedId ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-accent-text" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy ID
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs space-y-1.5">
+              <p className="font-semibold text-fg">{submittedRecord.title}</p>
+              <p className="text-fg-muted">
+                {tCategory(submittedRecord.category)} · {submittedRecord.ward} ·{" "}
+                {tPriority(submittedRecord.priority)}
+              </p>
+              <p className="text-fg-secondary">
+                Assigned Department:{" "}
+                <span className="font-medium text-fg">{submittedRecord.department}</span>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+              <Button type="button" variant="secondary" onClick={resetForm}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Submit Another
+              </Button>
+              <Button href={`/track?id=${encodeURIComponent(submittedRecord.id)}`} variant="primary">
+                {t("submit.dialogTrack")}
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-wrap justify-end gap-2.5">
-            <Button variant="secondary" onClick={() => setReviewDialogOpen(false)}>
-              {t("submit.dialogEdit")}
-            </Button>
-            <Button href="/track" variant="primary">
-              {t("submit.dialogTrack")}
-            </Button>
-          </div>
-        </div>
+        )}
       </Dialog>
     </>
   );
