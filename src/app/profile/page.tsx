@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
 import MockDataBanner from "@/components/ui/MockDataBanner";
-import ProfileFormClient from "@/components/citizen/ProfileFormClient";
+import PersonalInfoSection from "@/components/citizen/PersonalInfoSection";
 
 export const metadata: Metadata = {
   title: "Profile",
@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function ProfilePage() {
   return (
-    <DashboardShell pageTitleKey="pages.profile" activeKey="dashboard">
+    <DashboardShell pageTitleKey="pages.profile" activeKey="profile">
       <div className="space-y-6">
         <PageHeader
           eyebrowKey="profile.eyebrow"
@@ -20,7 +20,7 @@ export default function ProfilePage() {
 
         <MockDataBanner compact messageKey="common.bannerProfile" />
 
-        <ProfileFormClient />
+        <PersonalInfoSection />
       </div>
     </DashboardShell>
   );

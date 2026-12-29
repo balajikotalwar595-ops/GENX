@@ -5,6 +5,7 @@ import { CheckCircle2, FileImage, MapPin, Paperclip, ShieldAlert, Trash2 } from 
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import { FormField, SelectInput, TextArea, TextInput } from "@/components/ui/FormField";
+import CurrentLocationInput, { type GeoCoordinates } from "@/components/ui/CurrentLocationInput";
 import LocationPreviewMap from "./LocationPreviewMap";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
 import { formatFileSize } from "@/lib/format";
@@ -44,11 +45,12 @@ export default function SubmitComplaintForm() {
   const [ward, setWard] = useState<string>(WARD_OPTIONS[4]);
   const [location, setLocation] = useState<string>("");
   const [landmark, setLandmark] = useState<string>("");
+  const [geoCoords, setGeoCoords] = useState<GeoCoordinates | null>(null);
   const [files, setFiles] = useState<SelectedEvidenceFile[]>([]);
   const [errors, setErrors] = useState<FormErrors>({});
   const [reviewDialogOpen, setReviewDialogOpen] = useState<boolean>(false);
 
-  const selectedCoords = WARD_COORDS[ward] ?? { lat: 19.076, lng: 72.8777 };
+  const selectedCoords = geoCoords ?? WARD_COORDS[ward] ?? { lat: 19.076, lng: 72.8777 };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const selected = Array.from(event.target.files ?? []);
@@ -93,6 +95,7 @@ export default function SubmitComplaintForm() {
     setWard(WARD_OPTIONS[4]);
     setLocation("");
     setLandmark("");
+    setGeoCoords(null);
     setFiles([]);
     setErrors({});
     setReviewDialogOpen(false);
@@ -234,20 +237,17 @@ export default function SubmitComplaintForm() {
                 </FormField>
               </div>
 
-              <FormField
+              <CurrentLocationInput
                 id="complaint-location"
                 label={t("submit.addressLabel")}
-                required
+                value={location}
+                onChange={setLocation}
+                coordinates={geoCoords}
+                onCoordinatesChange={setGeoCoords}
+                placeholder={t("submit.addressPlaceholder")}
                 error={errors.location}
-              >
-                <TextInput
-                  id="complaint-location"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder={t("submit.addressPlaceholder")}
-                  required
-                />
-              </FormField>
+                required
+              />
 
               <div className="pt-1">
                 <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-fg-secondary">

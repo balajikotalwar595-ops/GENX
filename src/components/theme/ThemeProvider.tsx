@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -18,6 +19,7 @@ const STORAGE_KEY = "nextciv-theme";
 interface ThemeContextValue {
   preference: ThemePreference;
   resolvedTheme: ResolvedTheme;
+  mounted: boolean;
   setPreference: (preference: ThemePreference) => void;
   toggleTheme: () => void;
 }
@@ -33,7 +35,7 @@ function readStoredPreference(): ThemePreference {
   if (typeof window === "undefined") return "system";
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === "light" || raw === "dark" || raw === "system") return raw;
+    if (raw === "light" || raw === "dark") return raw;
   } catch {
     // Ignore storage access errors in restricted browsing modes.
   }
@@ -52,8 +54,8 @@ export default function ThemeProvider({ children }: { children: ReactNode }) {
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("light");
   const [mounted, setMounted] = useState<boolean>(false);
 
-  // Sync client state with the pre-hydration theme applied by the inline head script.
-  useEffect(() => {
+  // Sync synchronously before paint after hydration so controls reflect the active preference cleanly.
+  useLayoutEffect(() => {
     const stored = readStoredPreference();
     const resolved = stored === "system" ? getSystemTheme() : stored;
     setPreferenceState(stored);
@@ -62,7 +64,7 @@ export default function ThemeProvider({ children }: { children: ReactNode }) {
     setMounted(true);
   }, []);
 
-  // Follow OS theme changes when preference is "system".
+  // Follow OS theme changes whenever preference is "system".
   useEffect(() => {
     if (!mounted || preference !== "system") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -74,6 +76,22 @@ export default function ThemeProvider({ children }: { children: ReactNode }) {
     media.addEventListener("change", handleChange);
     return () => media.removeEventListener("change", handleChange);
   }, [mounted, preference]);
+
+  // Keep theme in sync across open browser tabs.
+  useEffect(() => {
+    if (!mounted) return;
+    const handleStorage = (event: StorageEvent): void => {
+      if (event.key !== STORAGE_KEY) return;
+      const next: ThemePreference =
+        event.newValue === "light" || event.newValue === "dark" ? event.newValue : "system";
+      const resolved = next === "system" ? getSystemTheme() : next;
+      setPreferenceState(next);
+      setResolvedTheme(resolved);
+      applyResolvedTheme(resolved);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [mounted]);
 
   const setPreference = useCallback((next: ThemePreference) => {
     setPreferenceState(next);
@@ -97,8 +115,8 @@ export default function ThemeProvider({ children }: { children: ReactNode }) {
   }, [resolvedTheme, setPreference]);
 
   const value = useMemo<ThemeContextValue>(
-    () => ({ preference, resolvedTheme, setPreference, toggleTheme }),
-    [preference, resolvedTheme, setPreference, toggleTheme],
+    () => ({ preference, resolvedTheme, mounted, setPreference, toggleTheme }),
+    [preference, resolvedTheme, mounted, setPreference, toggleTheme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

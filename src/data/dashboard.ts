@@ -668,6 +668,10 @@ export const navItems: NavItem[] = [
   { key: "settings", label: "Settings", href: "/settings" },
 ];
 
+export const accountNavItems: NavItem[] = [
+  { key: "profile", label: "Profile", href: "/profile" },
+];
+
 export const quickActions: QuickAction[] = [
   {
     key: "submit",

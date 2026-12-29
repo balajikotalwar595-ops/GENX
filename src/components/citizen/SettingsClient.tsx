@@ -10,12 +10,19 @@ export default function SettingsClient() {
   const { preference, resolvedTheme, setPreference } = useTheme();
   const { locale, setLocale, t } = useI18n();
 
+  // System first to reflect the first-visit default.
   const themeOptions: Array<{
     value: ThemePreference;
     label: string;
     description: string;
     Icon: typeof Sun;
   }> = [
+    {
+      value: "system",
+      label: t("settings.themeSystemTitle"),
+      description: t("settings.themeSystemDesc"),
+      Icon: Monitor,
+    },
     {
       value: "light",
       label: t("settings.themeLightTitle"),
@@ -27,12 +34,6 @@ export default function SettingsClient() {
       label: t("settings.themeDarkTitle"),
       description: t("settings.themeDarkDesc"),
       Icon: Moon,
-    },
-    {
-      value: "system",
-      label: t("settings.themeSystemTitle"),
-      description: t("settings.themeSystemDesc"),
-      Icon: Monitor,
     },
   ];
 
@@ -52,6 +53,7 @@ export default function SettingsClient() {
             {t("settings.appearanceDesc", {
               theme: resolvedTheme === "dark" ? t("common.themeDark") : t("common.themeLight"),
             })}
+            {preference === "system" ? ` ${t("settings.appearanceSystemNote")}` : ""}
           </p>
         </div>
 

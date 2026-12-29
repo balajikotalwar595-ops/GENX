@@ -4,7 +4,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
-import { navItems as defaultCitizenNav, UNREAD_NOTIFICATIONS_COUNT } from "@/data/dashboard";
+import {
+  accountNavItems as defaultAccountNav,
+  navItems as defaultCitizenNav,
+  UNREAD_NOTIFICATIONS_COUNT,
+} from "@/data/dashboard";
 import { useI18n } from "@/i18n/provider";
 import type { NavItem } from "@/types/dashboard";
 
@@ -15,6 +19,7 @@ interface DashboardShellProps {
   pageTitleKey?: string;
   pageTitleVars?: Record<string, string | number>;
   items?: NavItem[];
+  accountItems?: NavItem[];
   portalSubtitleKey?: string;
   notificationsHref?: string;
   unreadNotifications?: number;
@@ -29,6 +34,7 @@ function resolveCitizenNavKey(pathname: string): string {
   if (pathname.startsWith("/track")) return "track";
   if (pathname.startsWith("/notifications")) return "notifications";
   if (pathname.startsWith("/settings")) return "settings";
+  if (pathname.startsWith("/profile")) return "profile";
   return "dashboard";
 }
 
@@ -39,6 +45,7 @@ export default function DashboardShell({
   pageTitleKey = "pages.citizenDashboard",
   pageTitleVars,
   items = defaultCitizenNav,
+  accountItems = defaultAccountNav,
   portalSubtitleKey = "brand.citizenSubtitle",
   notificationsHref = "/notifications",
   unreadNotifications = UNREAD_NOTIFICATIONS_COUNT,
@@ -70,6 +77,7 @@ export default function DashboardShell({
     <div className="min-h-screen bg-app-bg text-fg">
       <Sidebar
         items={items}
+        accountItems={accountItems}
         activeKey={computedActiveKey}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}

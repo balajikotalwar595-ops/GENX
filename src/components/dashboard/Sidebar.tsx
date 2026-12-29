@@ -12,6 +12,7 @@ import {
   MapPinned,
   Settings,
   ShieldCheck,
+  UserRound,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -27,6 +28,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   track: MapPinned,
   notifications: Bell,
   settings: Settings,
+  profile: UserRound,
   officerDashboard: Building2,
   assignedGrievances: ClipboardList,
   citizenPortal: ArrowLeftRight,
@@ -39,6 +41,7 @@ const NAV_LABEL_KEYS: Record<string, string> = {
   track: "nav.track",
   notifications: "nav.notifications",
   settings: "nav.settings",
+  profile: "nav.profile",
   officerDashboard: "nav.officerDashboard",
   assignedGrievances: "nav.assignedGrievances",
   citizenPortal: "nav.citizenPortal",
@@ -46,6 +49,7 @@ const NAV_LABEL_KEYS: Record<string, string> = {
 
 interface SidebarProps {
   items: NavItem[];
+  accountItems?: NavItem[];
   activeKey: string;
   open: boolean;
   onClose: () => void;
@@ -55,6 +59,7 @@ interface SidebarProps {
 
 export default function Sidebar({
   items,
+  accountItems = [],
   activeKey,
   open,
   onClose,
@@ -62,6 +67,54 @@ export default function Sidebar({
   footerNoticeKey = "common.sidebarNoticeCitizen",
 }: SidebarProps) {
   const { t } = useI18n();
+
+  const renderNavItem = (item: NavItem) => {
+    const Icon = NAV_ICONS[item.key] ?? FileText;
+    const active = item.key === activeKey;
+    const labelKey = NAV_LABEL_KEYS[item.key];
+    const label = labelKey ? t(labelKey) : item.label;
+
+    return (
+      <li key={item.key}>
+        <Link
+          href={item.href}
+          onClick={onClose}
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+            active
+              ? "bg-accent-soft text-accent-text"
+              : "text-fg-secondary hover:bg-surface-elevated hover:text-fg",
+          )}
+        >
+          {active && (
+            <span
+              className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-brand-600 dark:bg-brand-400"
+              aria-hidden="true"
+            />
+          )}
+          <Icon
+            className={cn(
+              "h-5 w-5 shrink-0",
+              active ? "text-accent-text" : "text-fg-muted group-hover:text-fg",
+            )}
+            aria-hidden="true"
+          />
+          <span className="flex-1 truncate">{label}</span>
+          {item.badge !== undefined && (
+            <span
+              className={cn(
+                "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                active ? "bg-brand-600 text-white" : "bg-surface-subtle text-fg-secondary",
+              )}
+            >
+              {item.badge}
+            </span>
+          )}
+        </Link>
+      </li>
+    );
+  };
 
   return (
     <>
@@ -97,68 +150,32 @@ export default function Sidebar({
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-5">
-          <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-            {t("common.navigation")}
-          </p>
-          <ul className="space-y-1">
-            {items.map((item) => {
-              const Icon = NAV_ICONS[item.key] ?? FileText;
-              const active = item.key === activeKey;
-              const labelKey = NAV_LABEL_KEYS[item.key];
-              const label = labelKey ? t(labelKey) : item.label;
+        <div className="flex flex-1 flex-col overflow-y-auto px-3 py-5">
+          <nav aria-label={t("common.navigation")}>
+            <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+              {t("common.navigation")}
+            </p>
+            <ul className="space-y-1">{items.map(renderNavItem)}</ul>
+          </nav>
 
-              return (
-                <li key={item.key}>
-                  <Link
-                    href={item.href}
-                    onClick={onClose}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                      active
-                        ? "bg-accent-soft text-accent-text"
-                        : "text-fg-secondary hover:bg-surface-elevated hover:text-fg",
-                    )}
-                  >
-                    {active && (
-                      <span
-                        className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-brand-600 dark:bg-brand-400"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <Icon
-                      className={cn(
-                        "h-5 w-5 shrink-0",
-                        active ? "text-accent-text" : "text-fg-muted group-hover:text-fg",
-                      )}
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1 truncate">{label}</span>
-                    {item.badge !== undefined && (
-                      <span
-                        className={cn(
-                          "rounded-full px-2 py-0.5 text-[11px] font-semibold",
-                          active
-                            ? "bg-brand-600 text-white"
-                            : "bg-surface-subtle text-fg-secondary",
-                        )}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        <div className="shrink-0 border-t border-border-subtle p-3">
-          <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface-elevated/70 p-3">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
-            <p className="text-[11px] leading-relaxed text-fg-secondary">{t(footerNoticeKey)}</p>
+          <div className="mb-4 mt-5 px-0.5">
+            <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface-elevated/70 p-3">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
+              <p className="text-[11px] leading-relaxed text-fg-secondary">{t(footerNoticeKey)}</p>
+            </div>
           </div>
+
+          {accountItems.length > 0 && (
+            <nav
+              aria-label={t("nav.account")}
+              className="mt-auto border-t border-border-subtle pt-4"
+            >
+              <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+                {t("nav.account")}
+              </p>
+              <ul className="space-y-1">{accountItems.map(renderNavItem)}</ul>
+            </nav>
+          )}
         </div>
       </aside>
     </>

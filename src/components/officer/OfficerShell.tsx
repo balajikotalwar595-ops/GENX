@@ -28,6 +28,7 @@ export default function OfficerShell({
   return (
     <DashboardShell
       items={officerNavItems}
+      accountItems={[]}
       activeKey={resolveOfficerActiveKey(pathname)}
       pageTitle={pageTitle}
       pageTitleKey={pageTitleKey}
