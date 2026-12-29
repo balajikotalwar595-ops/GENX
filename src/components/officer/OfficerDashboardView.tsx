@@ -1,135 +1,148 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Building2, ClipboardList, Clock, ShieldCheck } from "lucide-react";
-import PageHeader from "@/components/ui/PageHeader";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Calendar,
+  ClipboardList,
+  Clock,
+  Flame,
+  Layers,
+} from "lucide-react";
+import OfficerStatCard from "./OfficerStatCard";
+import OfficerPriorityQueue from "./OfficerPriorityQueue";
+import HotspotMapView from "./HotspotMapView";
+import {
+  incidentStatusStyle,
+  translateIncidentStatus,
+  translateWorkflowStatus,
+  workflowStatusStyle,
+} from "./officerLabels";
 import MockDataBanner from "@/components/ui/MockDataBanner";
-import Button from "@/components/ui/Button";
 import PriorityBadge from "@/components/ui/PriorityBadge";
-import StatusBadge from "@/components/dashboard/StatusBadge";
-import WorkflowPipeline from "@/components/ui/WorkflowPipeline";
-import IncidentGroupsPreview from "@/components/citizen/IncidentGroupsPreview";
+import Button from "@/components/ui/Button";
+import {
+  MOCK_REFERENCE_DATE_ISO,
+  officerDepartmentPerformance,
+  officerIncidents,
+  officerSlaRecords,
+} from "@/data/officer";
+import { cn, formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
-import type { IncidentSuggestionGroup } from "@/types/dashboard";
 import type { OfficerGrievanceItem } from "@/types/officer";
 
 interface OfficerDashboardViewProps {
   grievances: OfficerGrievanceItem[];
-  incidentGroups: IncidentSuggestionGroup[];
 }
 
-export default function OfficerDashboardView({
-  grievances,
-  incidentGroups,
-}: OfficerDashboardViewProps) {
-  const { t } = useI18n();
+export default function OfficerDashboardView({ grievances }: OfficerDashboardViewProps) {
+  const { t, tCategory, locale } = useI18n();
 
-  const totalOpen = grievances.filter(
-    (g) => g.status === "Pending" || g.status === "In Progress",
+  const totalGrievances = grievances.length;
+  const activeIncidents = officerIncidents.filter((i) => i.status !== "Closed (Mock)").length;
+  const pendingReview = grievances.filter(
+    (g) => g.workflowStatus === "Submitted" || g.workflowStatus === "Under Review",
   ).length;
-  const highPriority = grievances.filter(
-    (g) => (g.priority === "High" || g.priority === "Critical") && g.status !== "Resolved",
+  const slaAtRisk = officerSlaRecords.filter(
+    (s) => s.riskState === "Overdue" || s.riskState === "At Risk",
   ).length;
-  const pendingReview = grievances.filter((g) => g.status === "Pending").length;
-  const awaitingVerification = grievances.filter((g) => g.status === "Resolved").length;
+  const highImpactIncidents = officerIncidents.filter(
+    (i) => i.priority === "High" || i.priority === "Critical",
+  ).length;
 
-  const priorityQueue = grievances
-    .filter((g) => g.status !== "Rejected" && g.status !== "Resolved")
-    .sort((a, b) => {
-      const rank = { Critical: 0, High: 1, Medium: 2, Low: 3 };
-      return rank[a.priority] - rank[b.priority];
-    })
+  const recentActivity = [...grievances]
+    .sort((a, b) => b.updatedOn.localeCompare(a.updatedOn))
     .slice(0, 5);
 
-  const deptSummary = Object.entries(
-    grievances.reduce<Record<string, number>>((acc, item) => {
-      acc[item.department] = (acc[item.department] ?? 0) + 1;
-      return acc;
-    }, {}),
-  );
-
-  const summaryCards = [
-    {
-      label: t("officer.kpiOpen"),
-      value: totalOpen,
-      helper: t("officer.kpiOpenHelper"),
-      Icon: ClipboardList,
-      tone: "bg-info-soft text-info-text ring-info-ring",
-    },
-    {
-      label: t("officer.kpiPriority"),
-      value: highPriority,
-      helper: t("officer.kpiPriorityHelper"),
-      Icon: AlertTriangle,
-      tone: "bg-danger-soft text-danger-text ring-danger-ring",
-    },
-    {
-      label: t("officer.kpiReview"),
-      value: pendingReview,
-      helper: t("officer.kpiReviewHelper"),
-      Icon: Clock,
-      tone: "bg-warning-soft text-warning-text ring-warning-ring",
-    },
-    {
-      label: t("officer.kpiVerification"),
-      value: awaitingVerification,
-      helper: t("officer.kpiVerificationHelper"),
-      Icon: ShieldCheck,
-      tone: "bg-accent-soft text-accent-text ring-accent-ring",
-    },
-  ];
+  const maxDeptAssigned = Math.max(1, ...officerDepartmentPerformance.map((d) => d.assigned));
 
   return (
-    <div className="space-y-6 lg:space-y-7">
-      <PageHeader
-        eyebrowKey="officer.eyebrow"
-        titleKey="officer.dashboardTitle"
-        descriptionKey="officer.dashboardDesc"
-        actions={
-          <Button href="/officer/grievances" size="md">
-            {t("officer.openQueueBtn")}
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        }
-      />
-
-      <MockDataBanner
-        titleKey="officer.bannerTitle"
-        messageKey="officer.bannerDashboard"
-      />
-
-      <section className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:gap-5 xl:grid-cols-4">
-        {summaryCards.map(({ label, value, helper, Icon, tone }) => (
-          <article
-            key={label}
-            className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                  {label}
-                </p>
-                <p className="mt-2 text-3xl font-bold tracking-tight text-fg">{value}</p>
-              </div>
-              <span
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ${tone}`}
-              >
-                <Icon className="h-5 w-5" aria-hidden="true" />
-              </span>
-            </div>
-            <p className="mt-3 text-xs text-fg-muted">{helper}</p>
-          </article>
-        ))}
+    <div className="space-y-6">
+      {/* Context Header */}
+      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-wider text-info-text">
+              {t("officer.eyebrow")}
+            </p>
+            <h2 className="mt-1 text-2xl font-bold tracking-tight text-fg sm:text-3xl">
+              {t("officerOps.overviewTitle")}
+            </h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-fg-secondary">
+              {t("officerOps.overviewDesc")}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-2 text-xs font-medium text-fg-secondary">
+              <Calendar className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
+              {t("officerOps.todayLabel")} {formatDate(MOCK_REFERENCE_DATE_ISO, locale)}
+            </span>
+            <Button href="/officer/grievances" size="sm">
+              {t("officer.openQueueBtn")}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card xl:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-5 py-4">
+      <MockDataBanner titleKey="officer.bannerTitle" messageKey="officer.bannerDashboard" />
+
+      {/* 5 Requested Overview KPI Cards */}
+      <section aria-label={t("officerOps.kpiDisclaimer")}>
+        <div className="grid grid-cols-1 gap-4 min-[460px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <OfficerStatCard
+            label={t("officerOps.kpiTotalGrievances")}
+            value={totalGrievances}
+            context={t("officerOps.kpiTotalGrievancesCtx")}
+            Icon={ClipboardList}
+            tone="neutral"
+          />
+          <OfficerStatCard
+            label={t("officerOps.kpiActiveIncidents")}
+            value={activeIncidents}
+            context={t("officerOps.kpiActiveIncidentsCtx")}
+            Icon={Layers}
+            tone="blue"
+          />
+          <OfficerStatCard
+            label={t("officerOps.kpiPendingReview")}
+            value={pendingReview}
+            context={t("officerOps.kpiPendingReviewCtx")}
+            Icon={Clock}
+            tone="orange"
+          />
+          <OfficerStatCard
+            label={t("officerOps.kpiSlaAtRisk")}
+            value={slaAtRisk}
+            context={t("officerOps.kpiSlaAtRiskCtx")}
+            Icon={AlertTriangle}
+            tone="red"
+          />
+          <OfficerStatCard
+            label={t("officerOps.kpiHighImpactIncidents")}
+            value={highImpactIncidents}
+            context={t("officerOps.kpiHighImpactIncidentsCtx")}
+            Icon={Flame}
+            tone="orange"
+          />
+        </div>
+        <p className="mt-2 text-[11px] text-fg-muted">{t("officerOps.kpiDisclaimer")}</p>
+      </section>
+
+      {/* Priority Attention + Recent Grievance Activity */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <OfficerPriorityQueue grievances={grievances} />
+
+        <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
+          <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-5 py-4">
             <div>
               <h2 className="text-base font-semibold text-fg">
-                {t("officer.priorityQueueTitle")}
+                {t("officerOps.recentActivityTitle")}
               </h2>
-              <p className="text-xs text-fg-muted">{t("officer.priorityQueueSubtitle")}</p>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                {t("officerOps.recentActivitySubtitle")}
+              </p>
             </div>
             <Button href="/officer/grievances" variant="ghost" size="sm">
               {t("common.viewAll")}
@@ -138,68 +151,155 @@ export default function OfficerDashboardView({
           </div>
 
           <ul className="divide-y divide-border-subtle">
-            {priorityQueue.map((item) => (
-              <li
-                key={item.id}
-                className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-surface-elevated/50 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-info-text">
-                      {item.id}
-                    </span>
-                    <PriorityBadge priority={item.priority} />
-                    <StatusBadge status={item.status} />
-                  </div>
-                  <p className="mt-1.5 truncate text-sm font-medium text-fg">{item.title}</p>
-                  <p className="mt-0.5 text-xs text-fg-muted">
-                    {item.department} · {item.ward}
-                  </p>
-                </div>
+            {recentActivity.map((item) => (
+              <li key={item.id}>
                 <Link
                   href={`/officer/grievances/${item.id}`}
-                  className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-semibold text-fg hover:border-border-strong hover:bg-surface-elevated"
+                  className="flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-surface-elevated/60 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  {t("officer.inspectCase")}
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-info-text">
+                        {item.id}
+                      </span>
+                      <PriorityBadge priority={item.priority} />
+                    </div>
+                    <p className="mt-1 truncate text-sm font-medium text-fg">{item.title}</p>
+                    <p className="mt-0.5 text-xs text-fg-muted">
+                      {tCategory(item.category)} · {item.ward} ·{" "}
+                      {formatDate(item.updatedOn, locale)}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "inline-flex w-fit shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset",
+                      workflowStatusStyle(item.workflowStatus),
+                    )}
+                  >
+                    {translateWorkflowStatus(item.workflowStatus, t)}
+                  </span>
                 </Link>
               </li>
             ))}
           </ul>
         </section>
+      </div>
 
+      {/* Geographic Hotspot Preview + Incident Intelligence Preview */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
-          <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-            <Building2 className="h-4 w-4 text-info-text" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-fg">{t("officer.deptLoadTitle")}</h2>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-fg">
+                {t("officerOps.hotspotPreviewTitle")}
+              </h2>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                {t("officerOps.hotspotPreviewSubtitle")}
+              </p>
+            </div>
+            <Button href="/officer/hotspots" variant="ghost" size="sm">
+              {t("officerOps.openFullMap")}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
           </div>
-          <ul className="mt-4 space-y-3">
-            {deptSummary.map(([dept, count]) => (
-              <li key={dept} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate font-medium text-fg-secondary">{dept}</span>
-                  <span className="shrink-0 font-mono font-semibold text-fg">{count}</span>
+          <HotspotMapView grievances={grievances} compact />
+        </section>
+
+        <section className="flex flex-col rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-fg">
+                {t("officerOps.incidentPreviewTitle")}
+              </h2>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                {t("officerOps.incidentPreviewSubtitle")}
+              </p>
+            </div>
+            <Button href="/officer/incidents" variant="ghost" size="sm">
+              {t("common.viewAll")}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+
+          <ul className="flex-1 space-y-3">
+            {officerIncidents.map((inc) => (
+              <li
+                key={inc.id}
+                className="rounded-xl border border-border-subtle bg-surface-elevated/55 p-3.5 transition-colors hover:border-border-strong"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Link
+                    href={`/officer/incidents/${inc.id}`}
+                    className="font-mono text-xs font-semibold text-info-text hover:underline"
+                  >
+                    {inc.id}
+                  </Link>
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset",
+                      incidentStatusStyle(inc.status),
+                    )}
+                  >
+                    {translateIncidentStatus(inc.status, t)}
+                  </span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-                  <div
-                    className="h-full rounded-full bg-info-solid"
-                    style={{
-                      width: `${Math.round((count / grievances.length) * 100)}%`,
-                    }}
-                  />
+                <p className="mt-1.5 text-sm font-medium text-fg">{inc.title}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-fg-muted">{inc.ward} ·</span>
+                  {inc.relatedGrievanceIds.map((gid) => (
+                    <Link
+                      key={gid}
+                      href={`/officer/grievances/${gid}`}
+                      className="rounded bg-info-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-info-text ring-1 ring-info-ring hover:opacity-80"
+                    >
+                      {gid}
+                    </Link>
+                  ))}
                 </div>
               </li>
             ))}
           </ul>
-          <p className="mt-4 border-t border-border-subtle pt-3 text-[11px] leading-relaxed text-fg-muted">
-            {t("officer.deptLoadFootnote")}
-          </p>
         </section>
       </div>
 
-      <IncidentGroupsPreview groups={incidentGroups} detailBasePath="/officer/grievances" />
+      {/* Department Performance Summary */}
+      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-fg">{t("officerOps.deptPreviewTitle")}</h2>
+            <p className="mt-0.5 text-xs text-fg-muted">{t("officerOps.deptPreviewSubtitle")}</p>
+          </div>
+          <Button href="/officer/departments" variant="ghost" size="sm">
+            {t("officerOps.openDepartments")}
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </div>
 
-      <WorkflowPipeline compact />
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {officerDepartmentPerformance.map((dept) => (
+            <li
+              key={dept.department}
+              className="rounded-xl border border-border-subtle bg-surface-elevated/45 p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate font-semibold text-fg">{dept.department}</span>
+                <span className="shrink-0 font-mono text-fg-secondary">{dept.assigned}</span>
+              </div>
+              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
+                <div
+                  className="h-full rounded-full bg-brand-600 dark:bg-brand-400"
+                  style={{ width: `${Math.round((dept.assigned / maxDeptAssigned) * 100)}%` }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-fg-muted">
+                {t("officerOps.colPending")}: {dept.pending} · {t("officerOps.colInProgress")}:{" "}
+                {dept.inProgress} · {t("officerOps.colResolved")}: {dept.resolved}
+                {dept.overdue > 0 ? ` · ${t("officerOps.colOverdue")}: ${dept.overdue}` : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 }

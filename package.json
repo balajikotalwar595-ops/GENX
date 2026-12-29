@@ -22,6 +22,7 @@
   },
   "homepage": "https://github.com/balajikotalwar595-ops/Nextciv#readme",
   "dependencies": {
+    "firebase": "^13.5.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.96.0",
     "next": "^16.5.3",
