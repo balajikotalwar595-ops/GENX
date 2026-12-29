@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Bell, Menu } from "lucide-react";
+import { Bell, Menu, UserRound } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { useI18n } from "@/i18n/provider";
 
@@ -19,6 +20,8 @@ export default function Topbar({
   onMenuClick,
 }: TopbarProps) {
   const { t } = useI18n();
+  const { user } = useAuth();
+  const userInitial = (user?.displayName || user?.email || "").trim().charAt(0).toUpperCase();
 
   return (
     <header className="sticky top-0 z-30 border-b border-border-subtle bg-surface/90 backdrop-blur supports-[backdrop-filter]:bg-surface/80">
@@ -54,6 +57,29 @@ export default function Topbar({
               )}
             </Link>
           )}
+
+          <Link
+            href="/login"
+            className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-surface text-fg-secondary transition-colors hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
+            aria-label={user ? user.displayName || user.email || "Account" : "Login"}
+            title={user ? user.displayName || user.email || "Account" : "Login"}
+          >
+            {user?.photoURL ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={user.photoURL}
+                alt={user.displayName ?? "Account"}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : userInitial ? (
+              <span className="flex h-full w-full items-center justify-center bg-brand-600 text-xs font-semibold text-white">
+                {userInitial}
+              </span>
+            ) : (
+              <UserRound className="h-4 w-4" aria-hidden="true" />
+            )}
+          </Link>
         </div>
       </div>
     </header>

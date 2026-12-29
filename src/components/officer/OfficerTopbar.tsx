@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, ChevronRight, Globe2, Layers, Menu, Search, X } from "lucide-react";
+import { Bell, ChevronRight, Globe2, Layers, Menu, Search, UserRound, X } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { officerGrievances, officerIncidents } from "@/data/officer";
 import { LOCALE_OPTIONS, type Locale } from "@/i18n/config";
@@ -37,6 +38,8 @@ export default function OfficerTopbar({
 }: OfficerTopbarProps) {
   const router = useRouter();
   const { locale, setLocale, t } = useI18n();
+  const { user } = useAuth();
+  const userInitial = (user?.displayName || user?.email || "").trim().charAt(0).toUpperCase();
   const [query, setQuery] = useState<string>("");
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [alertsOpen, setAlertsOpen] = useState<boolean>(false);
@@ -324,6 +327,29 @@ export default function OfficerTopbar({
         </div>
 
         <ThemeToggle />
+
+        <Link
+          href="/login"
+          className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-surface text-fg-secondary transition-colors hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
+          aria-label={user ? user.displayName || user.email || "Account" : "Login"}
+          title={user ? user.displayName || user.email || "Account" : "Login"}
+        >
+          {user?.photoURL ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={user.photoURL}
+              alt={user.displayName ?? "Account"}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          ) : userInitial ? (
+            <span className="flex h-full w-full items-center justify-center bg-brand-600 text-xs font-semibold text-white">
+              {userInitial}
+            </span>
+          ) : (
+            <UserRound className="h-4 w-4" aria-hidden="true" />
+          )}
+        </Link>
       </div>
 
       {/* Compact mobile search bar (same single global search state) */}
