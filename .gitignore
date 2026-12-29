@@ -3,4 +3,17 @@ node_modules/
 out/
 next-env.d.ts
 *.tsbuildinfo
-.env*.local
+
+/src/generated/prisma
+
+.env
+.env.*
+!.env.example
+
+# Prisma local environment
+.env.local
+
+# AI coding agent generated files
+.agents/
+.claude/
+.windsurf/
