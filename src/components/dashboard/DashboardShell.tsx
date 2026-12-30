@@ -2,19 +2,16 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/components/auth/AuthProvider";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
 import {
   accountNavItems as defaultAccountNav,
-  complaintDetails,
   navItems as defaultCitizenNav,
-  UNREAD_NOTIFICATIONS_COUNT,
 } from "@/data/dashboard";
 import {
   COMPLAINTS_UPDATED_EVENT,
   fetchComplaintsFromApi,
-  loadDeletedSampleIds,
-  mergeDbAndSampleComplaints,
 } from "@/lib/complaintStore";
 import {
   getUnreadNotificationsCount,
@@ -65,21 +62,18 @@ export default function DashboardShell({
 }: DashboardShellProps) {
   const pathname = usePathname();
   const { t } = useI18n();
+  const { user, loading: authLoading } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
-  const [liveComplaintsCount, setLiveComplaintsCount] = useState<number | null>(null);
-  const [liveUnreadNotifications, setLiveUnreadNotifications] = useState<number | null>(null);
+  const [liveComplaintsCount, setLiveComplaintsCount] = useState<number>(0);
+  const [liveUnreadNotifications, setLiveUnreadNotifications] = useState<number>(0);
 
   useEffect(() => {
+    if (authLoading) return;
     let active = true;
     const syncComplaints = async (): Promise<void> => {
-      const dbRows = await fetchComplaintsFromApi();
+      const dbRows = await fetchComplaintsFromApi(user?.email ?? undefined);
       if (!active) return;
-      const merged = mergeDbAndSampleComplaints(
-        dbRows,
-        complaintDetails,
-        loadDeletedSampleIds(),
-      );
-      setLiveComplaintsCount(merged.length);
+      setLiveComplaintsCount(dbRows.length);
     };
     const syncNotifications = (): void => {
       setLiveUnreadNotifications(getUnreadNotificationsCount());
@@ -98,20 +92,22 @@ export default function DashboardShell({
       window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, syncNotifications);
       window.removeEventListener("storage", syncAll);
     };
-  }, []);
+  }, [authLoading, user?.email]);
 
-  const resolvedUnreadNotifications = liveUnreadNotifications ?? unreadNotifications;
+  const resolvedUnreadNotifications = liveUnreadNotifications || unreadNotifications;
 
   const resolvedItems = useMemo(() => {
     return items.map((item) => {
-      if (item.key === "complaints" && liveComplaintsCount !== null) {
-        return { ...item, badge: liveComplaintsCount };
-      }
-      if (item.key === "notifications") {
-        const count = liveUnreadNotifications ?? 0;
+      if (item.key === "complaints") {
         return {
           ...item,
-          badge: count > 0 ? count : undefined,
+          badge: liveComplaintsCount > 0 ? liveComplaintsCount : undefined,
+        };
+      }
+      if (item.key === "notifications") {
+        return {
+          ...item,
+          badge: liveUnreadNotifications > 0 ? liveUnreadNotifications : undefined,
         };
       }
       return item;
@@ -158,7 +154,7 @@ export default function DashboardShell({
           {children}
         </main>
         <footer className="border-t border-border-subtle bg-surface/70 px-4 py-4 text-center text-xs text-fg-muted sm:px-6 lg:px-8">
-          {t(footerLabelKey)}
+          © 2026 NEXTCIV · Citizen Grievance Redressal Platform
         </footer>
       </div>
     </div>

@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import SettingsClient from "@/components/citizen/SettingsClient";
 
 export const metadata: Metadata = {
@@ -17,8 +16,6 @@ export default function SettingsPage() {
           titleKey="settings.title"
           descriptionKey="settings.description"
         />
-
-        <MockDataBanner compact messageKey="common.bannerSettings" />
 
         <SettingsClient />
       </div>

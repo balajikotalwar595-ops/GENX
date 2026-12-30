@@ -9,7 +9,6 @@ import {
   workflowStatusStyle,
 } from "./officerLabels";
 import PriorityBadge from "@/components/ui/PriorityBadge";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import Button from "@/components/ui/Button";
 import LocationPreviewMap from "@/components/citizen/LocationPreviewMap";
 import { cn, formatDate } from "@/lib/format";
@@ -40,8 +39,6 @@ export default function IncidentDetailPanel({
           {t("officerOps.incidentDetailBack")}
         </Button>
       </div>
-
-      <MockDataBanner messageKey="officerOps.incidentsBanner" />
 
       {/* Incident Header */}
       <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">

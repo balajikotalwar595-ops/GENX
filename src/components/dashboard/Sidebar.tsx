@@ -11,7 +11,6 @@ import {
   LayoutDashboard,
   MapPinned,
   Settings,
-  ShieldCheck,
   UserRound,
   X,
   type LucideIcon,
@@ -160,13 +159,6 @@ export default function Sidebar({
             </p>
             <ul className="space-y-1">{items.map(renderNavItem)}</ul>
           </nav>
-
-          <div className="mb-4 mt-5 px-0.5">
-            <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface-elevated/70 p-3">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
-              <p className="text-[11px] leading-relaxed text-fg-secondary">{t(footerNoticeKey)}</p>
-            </div>
-          </div>
 
           {accountItems.length > 0 && (
             <nav

@@ -1,12 +1,7 @@
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import CitizenDashboardClient from "@/components/dashboard/CitizenDashboardClient";
 import WorkflowPipeline from "@/components/ui/WorkflowPipeline";
-import IncidentGroupsPreview from "@/components/citizen/IncidentGroupsPreview";
-import {
-  complaintDetails,
-  illustrativeIncidentGroups,
-  quickActions,
-} from "@/data/dashboard";
+import { quickActions } from "@/data/dashboard";
 
 export default function CitizenDashboardPage() {
   return (
@@ -21,14 +16,9 @@ export default function CitizenDashboardPage() {
           </span>
         </div>
 
-        <CitizenDashboardClient
-          sampleComplaints={complaintDetails}
-          quickActions={quickActions}
-        />
+        <CitizenDashboardClient quickActions={quickActions} />
 
         <WorkflowPipeline />
-
-        <IncidentGroupsPreview groups={illustrativeIncidentGroups} detailBasePath="/complaints" />
       </div>
     </DashboardShell>
   );

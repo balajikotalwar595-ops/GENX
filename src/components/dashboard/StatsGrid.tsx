@@ -18,13 +18,13 @@ export default function StatsGrid({ stats, rejectedCount = 0 }: StatsGridProps) 
   const helperFor = (key: StatItem["key"]): string => {
     switch (key) {
       case "total":
-        return t("dashboard.statTotalHelper", { count: rejectedCount });
+        return rejectedCount > 0 ? `${rejectedCount} rejected` : "All submitted complaints";
       case "pending":
-        return t("dashboard.statPendingHelper");
+        return "Awaiting initial review";
       case "inProgress":
-        return t("dashboard.statInProgressHelper");
+        return "Active department action";
       case "resolved":
-        return t("dashboard.statResolvedHelper", { rate });
+        return total > 0 ? `${rate}% resolved` : "No resolved complaints yet";
     }
   };
 

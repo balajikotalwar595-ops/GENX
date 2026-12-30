@@ -71,10 +71,11 @@ export interface CreateComplaintInput {
   submittedByEmail?: string;
 }
 
-/** Fetches all citizen complaints saved in PostgreSQL. */
-export async function fetchComplaintsFromApi(): Promise<ComplaintDetail[]> {
+/** Fetches citizen complaints saved in PostgreSQL (scoped to user email when provided). */
+export async function fetchComplaintsFromApi(email?: string): Promise<ComplaintDetail[]> {
   try {
-    const response = await fetch("/api/complaints", { cache: "no-store" });
+    const qs = email?.trim() ? `?email=${encodeURIComponent(email.trim())}` : "";
+    const response = await fetch(`/api/complaints${qs}`, { cache: "no-store" });
     if (!response.ok) return [];
     const data = (await response.json()) as { complaints?: ComplaintDetail[] };
     return Array.isArray(data.complaints) ? data.complaints : [];

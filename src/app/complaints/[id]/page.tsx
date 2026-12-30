@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import ComplaintDetailView from "@/components/citizen/ComplaintDetailView";
-import { getComplaintDetailById } from "@/data/dashboard";
+import { findComplaintInDb } from "@/backend/services/complaintService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Complaint Details",
@@ -14,7 +16,7 @@ export default async function CitizenComplaintDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const complaint = getComplaintDetailById(id);
+  const complaint = await findComplaintInDb(id);
 
   if (!complaint) {
     notFound();

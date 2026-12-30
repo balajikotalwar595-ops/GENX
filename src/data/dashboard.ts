@@ -656,15 +656,10 @@ export const UNREAD_NOTIFICATIONS_COUNT = initialNotifications.filter((n) => !n.
 
 export const navItems: NavItem[] = [
   { key: "dashboard", label: "Dashboard", href: "/" },
-  { key: "complaints", label: "My Complaints", href: "/complaints", badge: totalCount },
+  { key: "complaints", label: "My Complaints", href: "/complaints" },
   { key: "submit", label: "Submit Complaint", href: "/complaints/new" },
   { key: "track", label: "Track Complaint", href: "/track" },
-  {
-    key: "notifications",
-    label: "Notifications",
-    href: "/notifications",
-    badge: UNREAD_NOTIFICATIONS_COUNT,
-  },
+  { key: "notifications", label: "Notifications", href: "/notifications" },
   { key: "settings", label: "Settings", href: "/settings" },
 ];
 
@@ -676,19 +671,19 @@ export const quickActions: QuickAction[] = [
   {
     key: "submit",
     title: "Submit New Complaint",
-    description: "Walk through the multi-section civic report form (UI preview).",
+    description: "Report a civic issue with AI guidance or manual form.",
     href: "/complaints/new",
   },
   {
     key: "track",
     title: "Track Complaint",
-    description: "Search by ticket ID to view status timeline and incident context.",
+    description: "Search by ticket ID to view live status timeline.",
     href: "/track",
   },
   {
     key: "notifications",
     title: "View Notifications",
-    description: "Review sample updates and verification placeholders.",
+    description: "Check updates and alerts for your submitted complaints.",
     href: "/notifications",
   },
 ];

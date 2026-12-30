@@ -238,13 +238,13 @@ export default function SettingsClient() {
   }, []);
 
   const refreshStorageCounts = useCallback(() => {
-    void fetchComplaintsFromApi().then((dbComplaints) => {
+    void fetchComplaintsFromApi(user?.email ?? undefined).then((dbComplaints) => {
       setStoredStats({
         complaints: dbComplaints.length,
         notifications: loadNotifications().length,
       });
     });
-  }, []);
+  }, [user?.email]);
 
   useEffect(() => {
     setPrefs(loadPrefs());

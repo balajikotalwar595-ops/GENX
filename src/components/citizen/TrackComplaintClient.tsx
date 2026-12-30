@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import StatusTimeline from "@/components/ui/StatusTimeline";
@@ -30,10 +31,6 @@ import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { ComplaintDetail } from "@/types/dashboard";
 
-interface TrackComplaintClientProps {
-  complaints: ComplaintDetail[];
-}
-
 function updateTrackQueryParam(id: string): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
@@ -45,12 +42,13 @@ function updateTrackQueryParam(id: string): void {
   window.history.replaceState({}, "", url.toString());
 }
 
-export default function TrackComplaintClient({ complaints }: TrackComplaintClientProps) {
+export default function TrackComplaintClient() {
   const { t, tCategory, tPriority, locale } = useI18n();
+  const { user, loading: authLoading } = useAuth();
   const [submittedComplaints, setSubmittedComplaints] = useState<ComplaintDetail[]>([]);
   const [remoteLookupMatch, setRemoteLookupMatch] = useState<ComplaintDetail | null>(null);
-  const [inputId, setInputId] = useState<string>("NXC-2026-1048");
-  const [searchedId, setSearchedId] = useState<string>("NXC-2026-1048");
+  const [inputId, setInputId] = useState<string>("");
+  const [searchedId, setSearchedId] = useState<string>("");
   const [copiedId, setCopiedId] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
@@ -59,9 +57,10 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
 
   // Load citizen complaints from PostgreSQL & respect `?id=` query param on mount.
   useEffect(() => {
+    if (authLoading) return;
     let active = true;
     const loadFromDb = async (): Promise<void> => {
-      const dbRows = await fetchComplaintsFromApi();
+      const dbRows = await fetchComplaintsFromApi(user?.email ?? undefined);
       if (!active) return;
       setSubmittedComplaints(dbRows);
 
@@ -76,12 +75,15 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
         const latestTicket = getTicketCode(dbRows[0]);
         setInputId(latestTicket);
         setSearchedId(latestTicket);
+      } else {
+        setInputId("");
+        setSearchedId("");
       }
     };
     void loadFromDb();
 
     const onUpdated = (): void => {
-      void fetchComplaintsFromApi().then((rows) => {
+      void fetchComplaintsFromApi(user?.email ?? undefined).then((rows) => {
         if (active) setSubmittedComplaints(rows);
       });
     };
@@ -90,24 +92,14 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
       active = false;
       window.removeEventListener(COMPLAINTS_UPDATED_EVENT, onUpdated);
     };
-  }, []);
+  }, [authLoading, user?.email]);
 
   const submittedIdSet = useMemo(
     () => new Set(submittedComplaints.map((c) => c.id)),
     [submittedComplaints],
   );
 
-  const allComplaints = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: ComplaintDetail[] = [];
-    for (const item of [...submittedComplaints, ...complaints]) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [submittedComplaints, complaints]);
+  const allComplaints = submittedComplaints;
 
   const match = useMemo(() => {
     const q = searchedId.trim().toLowerCase();
@@ -208,11 +200,7 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
     }
   };
 
-  const quickPickItems = useMemo(() => {
-    const own = submittedComplaints.slice(0, 3);
-    const samples = complaints.slice(0, Math.max(2, 5 - own.length));
-    return [...own, ...samples];
-  }, [submittedComplaints, complaints]);
+  const quickPickItems = useMemo(() => submittedComplaints.slice(0, 5), [submittedComplaints]);
 
   return (
     <div className="space-y-6">
@@ -247,32 +235,29 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
           </Button>
         </form>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-medium text-fg-muted">{t("track.sampleIds")}</span>
-          {quickPickItems.map((item) => {
-            const active = match?.id === item.id;
-            const isYours = submittedIdSet.has(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => quickPick(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
-                  active
-                    ? "border-brand-600 bg-accent-soft text-accent-text"
-                    : "border-info-ring bg-info-soft text-info-text hover:opacity-85"
-                }`}
-              >
-                {item.id}
-                {isYours && (
-                  <span className="rounded bg-brand-600 px-1 py-0.2 font-sans text-[9px] font-semibold text-white">
-                    New
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {quickPickItems.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-medium text-fg-muted">Your Tickets:</span>
+            {quickPickItems.map((item) => {
+              const ticket = getTicketCode(item);
+              const active = match?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => quickPick(ticket)}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                    active
+                      ? "border-brand-600 bg-accent-soft text-accent-text"
+                      : "border-info-ring bg-info-soft text-info-text hover:opacity-85"
+                  }`}
+                >
+                  {ticket}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {!match ? (
