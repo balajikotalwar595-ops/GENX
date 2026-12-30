@@ -568,27 +568,66 @@ export default function OfficerIntelligencePanel({
 
         {agentResults.length > 0 && (
           <ul className="mt-3 space-y-2 text-sm">
-            {agentResults.map((res, idx) => (
-              <li
-                key={`${idx}-${res.toolName}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-elevated px-4 py-2.5"
-              >
-                <span className="text-fg-secondary">
-                  <span className="font-mono text-xs font-semibold text-fg">{res.toolName}</span>{" "}
-                  — <span className="font-serif">{res.summary}</span>
-                </span>
-                <span
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-xs font-semibold",
-                    res.allowed
-                      ? "bg-accent-soft text-accent-text"
-                      : "bg-warning-soft text-warning-text",
-                  )}
+            {agentResults.map((res, idx) => {
+              const emailStatus =
+                typeof res.data?.emailStatus === "string" ? res.data.emailStatus : null;
+              const emailError =
+                typeof res.data?.emailError === "string" ? res.data.emailError : undefined;
+              const emailPill =
+                emailStatus === "LIVE_SENT"
+                  ? { label: t("officerUx.emailSent"), className: "bg-accent-soft text-accent-text" }
+                  : emailStatus === "SKIPPED_POLICY"
+                    ? {
+                        label: t("officerUx.emailSkippedPolicy"),
+                        className: "bg-warning-soft text-warning-text",
+                      }
+                    : emailStatus === "FAILED"
+                      ? {
+                          label: t("officerUx.emailFailed"),
+                          className: "bg-danger-soft text-danger-text",
+                        }
+                      : emailStatus === "NOT_CONFIGURED"
+                        ? {
+                            label: t("officerUx.emailNotConfigured"),
+                            className: "border border-border-subtle bg-surface text-fg-muted",
+                          }
+                        : null;
+
+              return (
+                <li
+                  key={`${idx}-${res.toolName}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-elevated px-4 py-2.5"
                 >
-                  {res.allowed ? t("officerOps.agentAllowed") : t("officerOps.agentBlocked")}
-                </span>
-              </li>
-            ))}
+                  <span className="text-fg-secondary">
+                    <span className="font-mono text-xs font-semibold text-fg">{res.toolName}</span>{" "}
+                    — <span className="font-serif">{res.summary}</span>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {emailPill && (
+                      <span
+                        title={emailError}
+                        className={cn(
+                          "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                          emailPill.className,
+                        )}
+                      >
+                        {emailPill.label}
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                        res.allowed
+                          ? "bg-accent-soft text-accent-text"
+                          : "bg-warning-soft text-warning-text",
+                      )}
+                    >
+                      {res.allowed ? t("officerOps.agentAllowed") : t("officerOps.agentBlocked")}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
 

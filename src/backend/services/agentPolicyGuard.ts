@@ -212,6 +212,7 @@ export async function executeAssignDepartmentTool(params: {
         sensitive: ps.sensitive,
         identityHiding: ps.identityHiding,
         autoResolutionAllowed: ps.autoResolutionAllowed,
+        emailStatus: "SKIPPED_POLICY",
       },
     };
     await logToolAudit({
@@ -324,7 +325,7 @@ export async function executeAssignDepartmentTool(params: {
     where: { id: params.complaintId },
     select: { status: true, submittedByUid: true, submittedByEmail: true },
   });
-  await emitCitizenAndOutboxNotifications({
+  const notifyRes = await emitCitizenAndOutboxNotifications({
     complaintId: params.complaintId,
     recipientUid: owner?.submittedByUid,
     recipientEmail: owner?.submittedByEmail,
@@ -336,6 +337,9 @@ export async function executeAssignDepartmentTool(params: {
     sensitive: false,
     traceId: params.traceId,
   });
+  outcome.data.emailStatus = notifyRes.emailStatus;
+  if (notifyRes.emailMessageId) outcome.data.emailMessageId = notifyRes.emailMessageId;
+  if (notifyRes.emailError) outcome.data.emailError = notifyRes.emailError;
   await logToolAudit({
     complaintId: params.complaintId,
     toolName: "assignDepartment",
@@ -740,7 +744,7 @@ export async function executeEscalateTool(params: {
     where: { id: params.complaintId },
     select: { status: true, department: true, submittedByUid: true, submittedByEmail: true },
   });
-  await emitCitizenAndOutboxNotifications({
+  const notifyRes = await emitCitizenAndOutboxNotifications({
     complaintId: params.complaintId,
     recipientUid: owner?.submittedByUid,
     recipientEmail: owner?.submittedByEmail,
@@ -752,6 +756,9 @@ export async function executeEscalateTool(params: {
     sensitive: isProtectedPolicy(ps),
     traceId: params.traceId,
   });
+  outcome.data.emailStatus = notifyRes.emailStatus;
+  if (notifyRes.emailMessageId) outcome.data.emailMessageId = notifyRes.emailMessageId;
+  if (notifyRes.emailError) outcome.data.emailError = notifyRes.emailError;
   await logToolAudit({
     complaintId: params.complaintId,
     toolName: "escalate",

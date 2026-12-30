@@ -947,7 +947,11 @@
     "linkedIncidentBadge": "लिंक घटना: {id}",
     "matchLabel": "मैच",
     "linkedCountBtn": "{count} लिंक शिकायतें",
-    "webhooksAuditTitle": "वेबहुक और ऑडिट लॉग"
+    "webhooksAuditTitle": "वेबहुक और ऑडिट लॉग",
+    "emailSent": "ईमेल: भेजा गया",
+    "emailSkippedPolicy": "ईमेल: छोड़ा गया (नीति)",
+    "emailFailed": "ईमेल: विफल",
+    "emailNotConfigured": "ईमेल: कॉन्फ़िगर नहीं"
   },
   "officerAssistant": {
     "pageTitle": "अधिकारी AI सहायक",

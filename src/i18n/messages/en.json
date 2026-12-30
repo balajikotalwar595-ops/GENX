@@ -947,7 +947,11 @@
     "linkedIncidentBadge": "Linked Incident: {id}",
     "matchLabel": "Match",
     "linkedCountBtn": "{count} Linked Complaints",
-    "webhooksAuditTitle": "Webhooks & Audit Log"
+    "webhooksAuditTitle": "Webhooks & Audit Log",
+    "emailSent": "Email: Sent",
+    "emailSkippedPolicy": "Email: Skipped (Policy)",
+    "emailFailed": "Email: Failed",
+    "emailNotConfigured": "Email: Not Configured"
   },
   "officerAssistant": {
     "pageTitle": "Officer AI Assistant",

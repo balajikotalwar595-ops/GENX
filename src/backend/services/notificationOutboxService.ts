@@ -12,7 +12,14 @@ export type CitizenNotificationType =
 
 export type OutboxChannel = "EMAIL" | "WHATSAPP" | "WEBHOOK";
 export type OutboxStatus = "SIMULATED_SENT" | "LIVE_SENT" | "SKIPPED_POLICY" | "FAILED";
+export type RealEmailDeliveryStatus = "LIVE_SENT" | "NOT_CONFIGURED" | "SKIPPED_POLICY" | "FAILED";
 export type OutboxLanguage = "en" | "hi" | "mr";
+
+export interface EmitNotificationResult {
+  emailStatus: RealEmailDeliveryStatus;
+  emailMessageId?: string;
+  emailError?: string;
+}
 
 export function maskEmailForOutbox(email: string | null | undefined): string {
   if (!email || !email.includes("@")) return "citizen@masked";
@@ -139,7 +146,7 @@ export async function emitCitizenAndOutboxNotifications(params: {
   traceId?: string;
   detailForOutbox?: string;
   skipCitizenBell?: boolean;
-}): Promise<void> {
+}): Promise<EmitNotificationResult> {
   const prisma = getPrisma();
   const traceId = params.traceId ?? crypto.randomUUID();
   const lang = normalizeLang(params.language);
@@ -168,6 +175,9 @@ export async function emitCitizenAndOutboxNotifications(params: {
 
   // Real transactional email via Resend on officer-triggered lifecycle events (no-op if keys unset).
   let emailStatus: OutboxStatus = outboxStatus;
+  let realEmailStatus: RealEmailDeliveryStatus = sensitive ? "SKIPPED_POLICY" : "NOT_CONFIGURED";
+  let emailMessageId: string | undefined;
+  let emailError: string | undefined;
   if (
     !sensitive &&
     (params.type === "ASSIGNED" ||
@@ -181,11 +191,21 @@ export async function emitCitizenAndOutboxNotifications(params: {
       complaintId: params.complaintId,
       sensitive,
     });
+    realEmailStatus = emailRes.status;
+    emailMessageId = emailRes.messageId;
+    emailError = emailRes.error;
     if (emailRes.status === "LIVE_SENT") {
       emailStatus = "LIVE_SENT";
     } else if (emailRes.status === "FAILED") {
       emailStatus = "FAILED";
     }
+  } else if (
+    sensitive &&
+    (params.type === "ASSIGNED" ||
+      params.type === "STATUS_UPDATED" ||
+      params.type === "ESCALATED")
+  ) {
+    console.info(`[email] skipped (policy) | complaint=${params.complaintId}`);
   }
 
   try {
@@ -245,6 +265,12 @@ export async function emitCitizenAndOutboxNotifications(params: {
       err instanceof Error ? err.message : "Unknown error",
     );
   }
+
+  return {
+    emailStatus: realEmailStatus,
+    ...(emailMessageId ? { emailMessageId } : {}),
+    ...(emailError ? { emailError } : {}),
+  };
 }
 
 export async function dispatchOptionalLiveWebhook(params: {

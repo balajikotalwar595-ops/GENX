@@ -947,7 +947,11 @@
     "linkedIncidentBadge": "जोडलेली घटना: {id}",
     "matchLabel": "जुळणी",
     "linkedCountBtn": "{count} जोडलेल्या तक्रारी",
-    "webhooksAuditTitle": "वेबहुक आणि ऑडिट लॉग"
+    "webhooksAuditTitle": "वेबहुक आणि ऑडिट लॉग",
+    "emailSent": "ईमेल: पाठवला",
+    "emailSkippedPolicy": "ईमेल: वगळला (धोरण)",
+    "emailFailed": "ईमेल: अयशस्वी",
+    "emailNotConfigured": "ईमेल: सेट नाही"
   },
   "officerAssistant": {
     "pageTitle": "अधिकारी AI सहाय्यक",

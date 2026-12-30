@@ -12,7 +12,35 @@ export interface RealEmailResult {
   sent: boolean;
   status: "LIVE_SENT" | "NOT_CONFIGURED" | "SKIPPED_POLICY" | "FAILED";
   provider: "resend";
+  messageId?: string;
   error?: string;
+}
+
+function maskRecipient(email: string): string {
+  const trimmed = email.trim();
+  const at = trimmed.indexOf("@");
+  if (at <= 0) return "recipient@masked";
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  return `${local.slice(0, Math.min(2, local.length))}***@${domain}`;
+}
+
+function extractResendError(status: number, bodyText: string): string {
+  try {
+    const parsed = JSON.parse(bodyText) as { message?: unknown; name?: unknown };
+    const detail =
+      typeof parsed.message === "string"
+        ? parsed.message
+        : typeof parsed.name === "string"
+          ? parsed.name
+          : "";
+    if (detail) {
+      return `HTTP ${status}: ${detail.replace(/\s+/g, " ").trim().slice(0, 160)}`;
+    }
+  } catch {
+    // Non-JSON response body
+  }
+  return `RESEND_HTTP_${status}`;
 }
 
 function escapeHtml(raw: string): string {
@@ -31,6 +59,7 @@ function escapeHtml(raw: string): string {
  */
 export async function sendRealCitizenEmail(input: RealEmailInput): Promise<RealEmailResult> {
   if (input.sensitive) {
+    console.info(`[email] skipped (policy) | complaint=${input.complaintId}`);
     return { sent: false, status: "SKIPPED_POLICY", provider: "resend" };
   }
 
@@ -38,10 +67,21 @@ export async function sendRealCitizenEmail(input: RealEmailInput): Promise<RealE
   const from = process.env.RESEND_FROM_EMAIL?.trim() || "NEXTCIV <onboarding@resend.dev>";
   const to = input.to?.trim() ?? "";
 
-  if (!apiKey || !to || !to.includes("@")) {
+  if (!apiKey) {
+    console.info(
+      `[email] skipped (not configured: RESEND_API_KEY missing) | complaint=${input.complaintId}`,
+    );
     return { sent: false, status: "NOT_CONFIGURED", provider: "resend" };
   }
 
+  if (!to || !to.includes("@")) {
+    console.info(
+      `[email] skipped (not configured: recipient missing) | complaint=${input.complaintId}`,
+    );
+    return { sent: false, status: "NOT_CONFIGURED", provider: "resend" };
+  }
+
+  const maskedTo = maskRecipient(to);
   const safeSubject = redactPiiForLlm(input.subject).slice(0, 180);
   const safeText = redactPiiForLlm(input.bodyText).slice(0, 2000);
   const html = `
@@ -72,21 +112,36 @@ export async function sendRealCitizenEmail(input: RealEmailInput): Promise<RealE
     });
 
     if (!res.ok) {
+      const bodyText = await res.text().catch(() => "");
+      const reason = extractResendError(res.status, bodyText);
+      console.warn(`[email] failed to ${maskedTo} | complaint=${input.complaintId}: ${reason}`);
       return {
         sent: false,
         status: "FAILED",
         provider: "resend",
-        error: `RESEND_HTTP_${res.status}`,
+        error: reason,
       };
     }
 
-    return { sent: true, status: "LIVE_SENT", provider: "resend" };
+    const payload = (await res.json().catch(() => ({}))) as { id?: unknown };
+    const messageId = typeof payload.id === "string" && payload.id ? payload.id : undefined;
+    console.info(
+      `[email] sent to ${maskedTo} | id=${messageId ?? "unknown"} | complaint=${input.complaintId}`,
+    );
+    return {
+      sent: true,
+      status: "LIVE_SENT",
+      provider: "resend",
+      ...(messageId ? { messageId } : {}),
+    };
   } catch (err) {
+    const reason = err instanceof Error ? err.message : "Network error";
+    console.warn(`[email] failed to ${maskedTo} | complaint=${input.complaintId}: ${reason}`);
     return {
       sent: false,
       status: "FAILED",
       provider: "resend",
-      error: err instanceof Error ? err.message : "Network error",
+      error: reason,
     };
   }
 }
