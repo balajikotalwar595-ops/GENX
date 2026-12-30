@@ -73,7 +73,8 @@
     "reports": "रिपोर्ट एवं विश्लेषण",
     "citizenPortal": "नागरिक पोर्टल",
     "previewWorkspace": "कार्यक्षेत्र",
-    "returnToCitizen": "नागरिक पोर्टल पर लौटें"
+    "returnToCitizen": "नागरिक पोर्टल पर लौटें",
+    "policies": "नीति संस्करण"
   },
   "pages": {
     "citizenDashboard": "नागरिक डैशबोर्ड",
@@ -98,7 +99,8 @@
     "officerNotifications": "सूचनाएं",
     "officerHistory": "समाधान इतिहास",
     "officerReports": "रिपोर्ट एवं विश्लेषण",
-    "officerSettings": "अधिकारी सेटिंग्स"
+    "officerSettings": "अधिकारी सेटिंग्स",
+    "officerPolicies": "नीति संस्करण"
   },
   "privacy": {
     "eyebrow": "विश्वास एवं शासन",
@@ -887,5 +889,37 @@
     "submitOptionBtn": "जमा करें",
     "sttErrServerOff": "लोकल Whisper STT सर्वर बंद है (127.0.0.1:8001)। stt-server चालू करें या टाइप करें।",
     "ttsErrAllFailed": "इस ब्राउज़र में ऑडियो चलाना उपलब्ध नहीं है।"
+  },
+  "policyOps": {
+    "pageTitle": "संस्करणित नीति प्रबंधन",
+    "pageDesc": "V1–V4 नीति स्नैपशॉट सत्यापित और एकसाथ सक्रिय करें, खुले मामलों का पहले/बाद अंतर देखें, और invalid_V3 अस्वीकृतियाँ जाँचें।",
+    "activeLabel": "सक्रिय नीति संस्करण",
+    "atomicGuardBadge": "परमाणविक बदलाव · डेटा फ़ोल्डर केवल-पठन",
+    "badgeActive": "सक्रिय",
+    "badgeNotLoaded": "लोड नहीं हुआ",
+    "depts": "विभाग",
+    "categories": "श्रेणियाँ",
+    "localRules": "स्थानीय नियम",
+    "fields": "फ़ील्ड",
+    "readyToValidate": "data/ से सत्यापन और सक्रियण के लिए तैयार।",
+    "activateBtn": "सक्रिय करें",
+    "beforeAfterTitle": "खुले मामलों का पुनर्मूल्यांकन (पहले → बाद)",
+    "beforeAfterDesc": "मूल सबमिशन तिथि, शिकायत ID, टिकट कोड, स्वामी और इतिहास सुरक्षित रहते हैं; केवल सक्रिय नीति रूटिंग अपडेट होती है।",
+    "colCase": "मामला",
+    "colSubmitted": "मूल तिथि",
+    "colDept": "विभाग",
+    "colSla": "SLA",
+    "colEvidence": "साक्ष्य मोड",
+    "colEscalation": "एस्केलेशन (घं.)",
+    "validationRejectedTitle": "सत्यापन अस्वीकृत",
+    "activePreservedPrefix": "सक्रिय नीति अपरिवर्तित रही:",
+    "invalidTestsTitle": "सत्यापन सुरक्षा परीक्षण (invalid_V3)",
+    "invalidTestsDesc": "data/ को बदले बिना मेमोरी में एक invalid_V3 CSV को V3 पर रखकर सत्यापनकर्ता चलाता है।",
+    "logTitle": "नीति सक्रियण और सत्यापन लॉग",
+    "colEvent": "घटना",
+    "colVersion": "संस्करण",
+    "colActor": "कर्ता",
+    "colSummary": "सारांश",
+    "colDate": "तिथि"
   }
 }

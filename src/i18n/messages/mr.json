@@ -73,7 +73,8 @@
     "reports": "अहवाल व विश्लेषण",
     "citizenPortal": "नागरिक पोर्टल",
     "previewWorkspace": "कार्यक्षेत्र",
-    "returnToCitizen": "नागरिक पोर्टलवर परत जा"
+    "returnToCitizen": "नागरिक पोर्टलवर परत जा",
+    "policies": "धोरण आवृत्त्या"
   },
   "pages": {
     "citizenDashboard": "नागरिक डॅशबोर्ड",
@@ -98,7 +99,8 @@
     "officerNotifications": "सूचना",
     "officerHistory": "निराकरण इतिहास",
     "officerReports": "अहवाल व विश्लेषण",
-    "officerSettings": "अधिकारी सेटिंग्ज"
+    "officerSettings": "अधिकारी सेटिंग्ज",
+    "officerPolicies": "धोरण आवृत्त्या"
   },
   "privacy": {
     "eyebrow": "विश्वास व प्रशासन",
@@ -887,5 +889,37 @@
     "submitOptionBtn": "सबमिट करा",
     "sttErrServerOff": "स्थानिक Whisper STT सर्व्हर बंद आहे (127.0.0.1:8001). stt-server सुरू करा किंवा टाइप करा.",
     "ttsErrAllFailed": "या ब्राउझरमध्ये ऑडिओ वाजवता येत नाही."
+  },
+  "policyOps": {
+    "pageTitle": "आवृत्तीकृत धोरण व्यवस्थापन",
+    "pageDesc": "V1–V4 धोरण स्नॅपशॉट तपासून एकत्रितपणे सक्रिय करा, खुल्या प्रकरणांचा आधी/नंतर फरक पहा आणि invalid_V3 नाकारणी तपासा.",
+    "activeLabel": "सक्रिय धोरण आवृत्ती",
+    "atomicGuardBadge": "अणु बदल · डेटा फोल्डर फक्त-वाचन",
+    "badgeActive": "सक्रिय",
+    "badgeNotLoaded": "लोड झाले नाही",
+    "depts": "विभाग",
+    "categories": "श्रेण्या",
+    "localRules": "स्थानिक नियम",
+    "fields": "फील्ड्स",
+    "readyToValidate": "data/ मधून तपासणी व सक्रियतेसाठी तयार.",
+    "activateBtn": "सक्रिय करा",
+    "beforeAfterTitle": "खुल्या प्रकरणांचे पुनर्मूल्यांकन (आधी → नंतर)",
+    "beforeAfterDesc": "मूळ सादर तारीख, तक्रार ID, तिकीट कोड, मालक व इतिहास सुरक्षित राहतात; फक्त सक्रिय धोरण रूटिंग बदलते.",
+    "colCase": "प्रकरण",
+    "colSubmitted": "मूळ तारीख",
+    "colDept": "विभाग",
+    "colSla": "SLA",
+    "colEvidence": "पुरावा पद्धत",
+    "colEscalation": "एस्केलेशन (तास)",
+    "validationRejectedTitle": "तपासणी नाकारली",
+    "activePreservedPrefix": "सक्रिय धोरण बदलले नाही:",
+    "invalidTestsTitle": "तपासणी सुरक्षा चाचण्या (invalid_V3)",
+    "invalidTestsDesc": "data/ मध्ये बदल न करता मेमरीमध्ये एक invalid_V3 CSV V3 वर ठेवून तपासणी करते.",
+    "logTitle": "धोरण सक्रियण व तपासणी लॉग",
+    "colEvent": "घटना",
+    "colVersion": "आवृत्ती",
+    "colActor": "कर्ता",
+    "colSummary": "सारांश",
+    "colDate": "तारीख"
   }
 }
