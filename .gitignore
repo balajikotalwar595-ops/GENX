@@ -17,3 +17,8 @@ next-env.d.ts
 .agents/
 .claude/
 .windsurf/
+
+# Local Python STT server virtual environment & cache
+stt-server/.venv/
+**/__pycache__/
+*.py[cod]
