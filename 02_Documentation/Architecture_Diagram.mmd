@@ -1,0 +1,83 @@
+flowchart TB
+    subgraph Clients["Client Layer (Next.js App Router, React 19, en/hi/mr)"]
+        CitizenUI["Citizen Portal\n/ , /complaints/new , /track , /notifications"]
+        OfficerUI["Officer Portal\n/officer/* , /officer/assistant , /officer/policies"]
+        BrowserAudio["Browser APIs\nMediaRecorder · speechSynthesis · Geolocation"]
+    end
+
+    subgraph Edge["Security Boundary"]
+        Proxy["src/proxy.ts\nHSTS · Nonce CSP · Route Guards"]
+        Guard["Auth & API Guards\nFirebase RS256 · HMAC Cookie · CSRF · Rate Limit · Zod"]
+    end
+
+    subgraph API["API Route Handlers (src/app/api/*)"]
+        IntakeAPI["/api/intake/*\nchat · sessions · stt · tts"]
+        ComplaintAPI["/api/complaints/* · /api/notifications/*\n/api/policy/options · /api/rag/similar"]
+        OfficerAPI["/api/officer/*\ngrievances · duplicates · sla/sweep\npolicies/activate · assistant · confirm-action"]
+    end
+
+    subgraph Services["Backend Services (src/backend/services/*)"]
+        PolicyGate["Policy & Safety Gate\nV1-V4 Rules · 112 Emergency · Masking"]
+        PiiRedact["Devanagari PII Redactor\nPhone · Aadhaar · PAN · GPS · Names"]
+        RAG["RAG & Duplicate Engine\nTop-5 History · Area/Category + 0.88 Cosine"]
+        SLA["Predictive SLA & Incidents\nTurnaround Stats · Idempotent L1/L2 Sweep"]
+        Agents["Agent & Tool Runner\nRead-Only Tools + Confirm-Gated Actions"]
+        Outbox["Notification & Email Outbox\nDB Alerts · Resend · Simulated WhatsApp"]
+    end
+
+    subgraph Data["PostgreSQL + pgvector (Prisma 7)"]
+        Tables["Relational Tables (23 models)\nComplaint · Policy* · Incident · Sessions\nCitizenNotification · MockWebhookDelivery"]
+        Vectors["pgvector(768) HNSW Cosine\nGrievanceHistory (800) · ComplaintEmbedding"]
+        Audit["Append-Only Triggers\nAiAuditLog · PolicyActivationLog"]
+    end
+
+    subgraph External["External & Local Services"]
+        Firebase["Firebase Auth\n(JWKS RS256)"]
+        Gemini["Google Gemini\ngemini-2.5-flash · gemini-embedding-2"]
+        Whisper["Local stt-server\nfaster-whisper (127.0.0.1:8001)"]
+        EdgeTTS["Microsoft Edge Neural TTS\n(en/hi/mr voices)"]
+        Resend["Resend Email API\n(Optional, verified non-sensitive)"]
+        Webhook["Outbound Webhook\n(Optional DEMO_WEBHOOK_URL)"]
+        Langfuse["Langfuse OTel HTTP\n(Optional, redacted traces)"]
+    end
+
+    CitizenUI --> Proxy
+    OfficerUI --> Proxy
+    BrowserAudio --> CitizenUI
+    BrowserAudio --> OfficerUI
+
+    Proxy --> Guard
+    Guard --> IntakeAPI
+    Guard --> ComplaintAPI
+    Guard --> OfficerAPI
+    Guard --> Firebase
+
+    IntakeAPI --> PolicyGate
+    IntakeAPI --> PiiRedact
+    IntakeAPI --> Whisper
+    IntakeAPI --> EdgeTTS
+
+    ComplaintAPI --> PolicyGate
+    ComplaintAPI --> RAG
+    ComplaintAPI --> Outbox
+
+    OfficerAPI --> PolicyGate
+    OfficerAPI --> RAG
+    OfficerAPI --> SLA
+    OfficerAPI --> Agents
+    OfficerAPI --> Outbox
+
+    PiiRedact --> Gemini
+    RAG --> Gemini
+    Agents --> Gemini
+
+    PolicyGate --> Tables
+    RAG --> Vectors
+    SLA --> Tables
+    Agents --> Audit
+    PolicyGate --> Audit
+    Outbox --> Tables
+    Outbox --> Resend
+    Outbox --> Webhook
+    Agents -. "OTLP/HTTP (Redacted)" .-> Langfuse
+    RAG -. "OTLP/HTTP (Redacted)" .-> Langfuse
