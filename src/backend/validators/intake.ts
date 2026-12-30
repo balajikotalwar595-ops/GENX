@@ -60,6 +60,18 @@ export const intakeMessageSchema = z
   })
   .strict();
 
+export const intakeImageAttachmentSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    mimeType: z.enum(["image/jpeg", "image/jpg", "image/png", "image/webp"]),
+    dataUrl: z
+      .string()
+      .regex(/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/, "Invalid image data URL.")
+      .max(550_000),
+    aiVerdict: z.string().max(40).optional(),
+  })
+  .strict();
+
 export const intakeChatRequestSchema = z
   .object({
     locale: intakeLocaleSchema,
@@ -69,6 +81,7 @@ export const intakeChatRequestSchema = z
     questionCount: z.number().int().min(0).max(MAX_AI_QUESTIONS),
     locationAlreadyShared: z.boolean().optional(),
     attachedFileCount: z.number().int().min(0).max(4).optional(),
+    images: z.array(intakeImageAttachmentSchema).max(4).optional(),
   })
   .strict();
 

@@ -22,6 +22,7 @@ export function buildIntakeSystemPrompt(input: {
   emergencyDetected: boolean;
   locationAlreadyShared?: boolean;
   attachedFileCount?: number;
+  attachedImageCount?: number;
   policyCategories?: ReadonlyArray<{ categoryId: string; category: string; subcategory: string }>;
   knownTalukas?: readonly string[];
 }): string {
@@ -29,6 +30,7 @@ export function buildIntakeSystemPrompt(input: {
   const remaining = Math.max(0, maxQ - input.questionCount);
   const manualList = input.manualFields?.length ? input.manualFields.join(", ") : "none";
   const attachedCount = input.attachedFileCount ?? 0;
+  const attachedImages = input.attachedImageCount ?? 0;
   const draftSummary = JSON.stringify(
     Object.fromEntries(
       Object.entries(input.currentDraft ?? {}).filter(([, v]) => Boolean(v && v.trim())),
@@ -44,7 +46,9 @@ export function buildIntakeSystemPrompt(input: {
     `- NEVER ask for or store the citizen's full name, email, phone number, Aadhaar/ID, or exact GPS coordinates.`,
     `- NEVER reject, dismiss, close, or promise resolution/ticket IDs for a complaint. Say only that it will prepare a draft for the citizen to review.`,
     `- For a simple greeting (e.g., "hi", "hello", "namaste", "namaskar", "हाय", "नमस्कार") or casual conversation, reply warmly in plain text with ONE simple question asking what civic issue they are facing, set suggestedSensitivity = false, readyForDraft = false, and quickReplies = [].`,
-    `- Attached files count: ${attachedCount}. The actual photos/files are NOT sent to you and you CANNOT view them. NEVER claim to see, inspect, read, or describe any attached photo/file. If the citizen asks about a photo/file or asks you to look at it, politely say you cannot view photos yet and ask them to briefly describe the issue in words.`,
+    attachedImages > 0
+      ? `- VISUAL EVIDENCE ANALYSIS: The citizen attached ${attachedImages} photo(s) directly in their message. Carefully inspect every attached photo to identify the visible civic grievance (for example: potholes/damaged road, garbage dump/overflowing bins, water pipe leak/flooding, broken streetlight, open drain/sewage, fallen tree, exposed/hanging electric wires, traffic/safety hazard, damaged park/public property). In assistantMessage, briefly confirm what you visibly see in the photo, and automatically populate extractedDraft (title, category, categoryId, priority, description) from the visible issue plus the citizen's text. Only ask for genuinely missing details (such as approximate location if not already shared, or duration/impact if helpful). If a photo is blurry, unrelated, or shows no clear civic issue, politely describe what you see and ask the citizen to clarify the civic problem. NEVER invent location, ward, taluka, or duration that is not visible or stated. If a photo note says AI_GENERATED, remain neutral (never reject or close) and set suggestedSensitivity = true so an officer reviews it.`
+      : `- Attached files count: ${attachedCount} (0 viewable photos sent in this turn). Do NOT claim to see or describe photos that are not attached. If the citizen refers to a photo or PDF you cannot see, politely ask them to attach the photo or briefly describe the issue in words.`,
     `- NO HALLUCINATION: Fill extractedDraft ONLY with facts the citizen explicitly stated or selected in this conversation (or already present in currentDraft). NEVER invent, assume, or embellish impact, duration, location, landmark, or ward. Leave any unstated field as null.`,
     `- If the message suggests an immediate emergency (fire, electric shock, injury, violence), calmly advise calling 112 immediately and set suggestedSensitivity = true.`,
     input.emergencyDetected
@@ -78,18 +82,62 @@ export function buildIntakeSystemPrompt(input: {
     .join("\n");
 }
 
+export type UntrustedModelMessage =
+  | {
+      role: "user";
+      content:
+        | string
+        | Array<
+            | { type: "text"; text: string }
+            | { type: "image"; image: string }
+          >;
+    }
+  | {
+      role: "assistant";
+      content: string;
+    };
+
 export function buildUntrustedMessages(
   messages: ReadonlyArray<{ role: "user" | "assistant"; content: string }>,
-): Array<{ role: "user" | "assistant"; content: string }> {
-  return messages.map((m) =>
-    m.role === "user"
-      ? {
-          role: "user",
-          content: `<citizen_data>\n${escapeUntrusted(m.content)}\n</citizen_data>`,
-        }
-      : {
-          role: "assistant",
-          content: m.content,
-        },
-  );
+  images?: ReadonlyArray<{ name: string; mimeType: string; dataUrl: string; aiVerdict?: string }>,
+): UntrustedModelMessage[] {
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+
+  return messages.map((m, idx) => {
+    if (m.role !== "user") {
+      return { role: "assistant", content: m.content };
+    }
+
+    const wrappedText = `<citizen_data>\n${escapeUntrusted(m.content)}\n</citizen_data>`;
+    if (idx === lastUserIdx && images && images.length > 0) {
+      const caption = images
+        .map(
+          (img, i) =>
+            `[Attached Photo ${i + 1}: ${escapeUntrusted(img.name)}${img.aiVerdict ? ` · forensics=${escapeUntrusted(img.aiVerdict)}` : ""}]`,
+        )
+        .join("\n");
+
+      return {
+        role: "user",
+        content: [
+          { type: "text", text: `${wrappedText}\n\n${caption}` },
+          ...images.map((img) => ({
+            type: "image" as const,
+            image: img.dataUrl,
+          })),
+        ],
+      };
+    }
+
+    return {
+      role: "user",
+      content: wrappedText,
+    };
+  });
 }

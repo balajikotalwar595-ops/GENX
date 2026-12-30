@@ -261,6 +261,7 @@ export async function POST(request: Request): Promise<Response> {
     questionCount,
     locationAlreadyShared,
     attachedFileCount,
+    images,
   } = validated.data;
 
   // Run deterministic emergency & sensitive checks BEFORE calling the LLM.
@@ -332,11 +333,12 @@ export async function POST(request: Request): Promise<Response> {
     manualFields,
     emergencyDetected: preCheckPolicy.emergency,
     locationAlreadyShared: Boolean(locationAlreadyShared || currentDraft?.location?.trim()),
-    attachedFileCount: attachedFileCount ?? 0,
+    attachedFileCount: Math.max(attachedFileCount ?? 0, images?.length ?? 0),
+    attachedImageCount: images?.length ?? 0,
     policyCategories,
     knownTalukas,
   });
-  const llmMessages = buildUntrustedMessages(redactedMessages);
+  const llmMessages = buildUntrustedMessages(redactedMessages, images);
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -456,7 +458,7 @@ export async function POST(request: Request): Promise<Response> {
           );
         }
 
-        const greetingOnly = isGreetingOnlyConversation(rawUserTexts);
+        const greetingOnly = (images?.length ?? 0) === 0 && isGreetingOnlyConversation(rawUserTexts);
         const filteredReplies =
           readyForDraft || greetingOnly || policy.emergency
             ? []

@@ -78,10 +78,19 @@ export interface IntakeTurnSnapshot {
 
 export type LocationToolState = "requesting" | "granted" | "denied" | "unavailable";
 
+export interface IntakeChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  previewDataUrl: string;
+  aiVerdict?: string;
+}
+
 export interface IntakeChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  attachments?: IntakeChatAttachment[];
   quickReplies?: string[];
   step?: IntakeStep;
   createdAt: string;
