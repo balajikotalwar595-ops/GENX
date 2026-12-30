@@ -17,6 +17,9 @@ import {
   XCircle,
 } from "lucide-react";
 import OfficerWorkflowTimeline from "./OfficerWorkflowTimeline";
+import OfficerIntelligencePanel, {
+  type SerializedOfficerIntelligence,
+} from "./OfficerIntelligencePanel";
 import { translateWorkflowStatus, workflowStatusStyle } from "./officerLabels";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import Button from "@/components/ui/Button";
@@ -29,9 +32,13 @@ import type { OfficerGrievanceItem, OfficerWorkflowStatus } from "@/types/office
 
 interface OfficerCaseDetailViewProps {
   grievance: OfficerGrievanceItem;
+  intelligence: SerializedOfficerIntelligence;
 }
 
-export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailViewProps) {
+export default function OfficerCaseDetailView({
+  grievance,
+  intelligence,
+}: OfficerCaseDetailViewProps) {
   const router = useRouter();
   const { t, tCategory, locale } = useI18n();
 
@@ -196,6 +203,9 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
 
       {/* Section 2: Lifecycle Workflow Timeline */}
       <OfficerWorkflowTimeline currentStatus={workflowStatus} />
+
+      {/* Section 3: Policy Evaluation, AI Suggestion, Similar Cases & Duplicate Suggestions */}
+      <OfficerIntelligencePanel grievanceId={grievance.id} intelligence={intelligence} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Main Column */}

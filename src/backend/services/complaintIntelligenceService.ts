@@ -9,6 +9,10 @@ import {
   toPgVectorLiteral,
 } from "@/backend/services/ragEmbedding";
 import {
+  extractSavedOfficerSuggestion,
+  type OfficerAiSuggestion,
+} from "@/backend/services/officerSuggestionService";
+import {
   findSimilarGrievancesByVector,
   type SimilarGrievanceMatch,
 } from "@/backend/services/ragSearchService";
@@ -1164,6 +1168,10 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
     };
   });
 
+  const lastAiSuggestion: OfficerAiSuggestion | null = extractSavedOfficerSuggestion(
+    complaint.aiAuditLogs,
+  );
+
   return {
     complaintId: complaint.id,
     ticketCode: complaint.ticketCode,
@@ -1175,5 +1183,6 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
     similarCases,
     duplicateSuggestions,
     aiAuditLogs: complaint.aiAuditLogs,
+    lastAiSuggestion,
   };
 }
