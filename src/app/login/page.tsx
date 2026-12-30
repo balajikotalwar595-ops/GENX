@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FirebaseError } from "firebase/app";
@@ -100,6 +100,24 @@ export default function LoginPage() {
   const busy = submitting || googleLoading;
   const targetRoute = role === "officer" ? "/officer" : "/";
 
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const from = params.get("from");
+      if (from === "officer" || from === "citizen") {
+        setRole(from);
+        localStorage.setItem("nextciv-role", from);
+        return;
+      }
+      const saved = localStorage.getItem("nextciv-role");
+      if (saved === "officer" || saved === "citizen") {
+        setRole(saved);
+      }
+    } catch {
+      // ignore URL/storage errors
+    }
+  }, []);
+
   const redirectToPortal = (): void => {
     try {
       localStorage.setItem("nextciv-role", role);
@@ -163,7 +181,7 @@ export default function LoginPage() {
       {/* Minimal top bar */}
       <header className="flex h-16 items-center justify-between px-4 sm:px-6 lg:px-8">
         <Link
-          href="/"
+          href={targetRoute}
           className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-fg-secondary transition-colors hover:bg-surface-elevated hover:text-fg"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -217,7 +235,7 @@ export default function LoginPage() {
 
               <div className="space-y-2.5">
                 <Link
-                  href="/"
+                  href={targetRoute}
                   className="flex h-11 w-full items-center justify-center rounded-xl bg-brand-600 text-sm font-semibold text-white transition-colors hover:bg-brand-700"
                 >
                   Go to Dashboard

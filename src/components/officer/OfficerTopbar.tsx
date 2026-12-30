@@ -376,7 +376,7 @@ export default function OfficerTopbar({
         <ThemeToggle />
 
         <Link
-          href="/login"
+          href="/login?from=officer"
           className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-surface text-fg-secondary transition-colors hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
           aria-label={user ? user.displayName || user.email || "Account" : "Login"}
           title={user ? user.displayName || user.email || "Account" : "Login"}

@@ -1,10 +1,33 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowUpRight, CheckCircle2, FileSpreadsheet, X } from "lucide-react";
+import Button from "@/components/ui/Button";
 import { SelectFilter } from "@/components/ui/SearchAndFilters";
 import { REAL_DEPARTMENTS } from "@/lib/departments";
+import { cn } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { OfficerGrievanceItem, SlaRecordItem } from "@/types/officer";
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function triggerDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
 
 interface DepartmentPerformanceViewProps {
   grievances: OfficerGrievanceItem[];
@@ -17,6 +40,8 @@ export default function DepartmentPerformanceView({
 }: DepartmentPerformanceViewProps) {
   const { t } = useI18n();
   const [days, setDays] = useState<string>("all");
+  const [selectedDept, setSelectedDept] = useState<string | null>(null);
+  const [downloadToast, setDownloadToast] = useState<string | null>(null);
 
   const filteredGrievances = useMemo(() => {
     if (days === "all") return grievances;
@@ -62,7 +87,10 @@ export default function DepartmentPerformanceView({
       .sort((a, b) => b.assigned - a.assigned);
   }, [filteredGrievances, grievances, slaRecords]);
 
-  const maxAssigned = Math.max(1, ...rows.map((r) => r.assigned));
+  const visibleRows = useMemo(
+    () => (selectedDept ? rows.filter((r) => r.department === selectedDept) : rows),
+    [rows, selectedDept],
+  );
 
   const timeOptions = [
     { value: "all", label: t("officerOps.timeAll") },
@@ -71,8 +99,60 @@ export default function DepartmentPerformanceView({
     { value: "30", label: t("officerOps.time30") },
   ];
 
+  const showDownloadToast = (msg: string): void => {
+    setDownloadToast(msg);
+    setTimeout(() => setDownloadToast(null), 2600);
+  };
+
+  const handleDownloadCsv = (): void => {
+    const headers = [
+      "Department",
+      "Assigned",
+      "Pending",
+      "In Progress",
+      "Resolved",
+      "Overdue",
+      "Resolution Rate (%)",
+      "Status",
+    ];
+    const csvLines = [
+      headers.map(escapeCsvCell).join(","),
+      ...visibleRows.map((row) =>
+        [
+          row.department,
+          row.assigned,
+          row.pending,
+          row.inProgress,
+          row.resolved,
+          row.overdue,
+          `${row.rate}%`,
+          row.trend,
+        ]
+          .map(escapeCsvCell)
+          .join(","),
+      ),
+    ];
+    const stamp = new Date().toISOString().slice(0, 10);
+    const rangeTag = days === "all" ? "all" : `last-${days}d`;
+    const blob = new Blob([`\uFEFF${csvLines.join("\r\n")}`], {
+      type: "text/csv;charset=utf-8;",
+    });
+    triggerDownload(blob, `nextciv-department-performance-${rangeTag}-${stamp}.csv`);
+    showDownloadToast("Department Performance CSV downloaded");
+  };
+
   return (
     <div className="space-y-6">
+      {downloadToast && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-accent-ring bg-accent-soft px-4 py-2.5 text-xs font-medium text-accent-text"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {downloadToast}
+        </div>
+      )}
+
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-surface p-4 shadow-card sm:p-5">
         <p className="text-xs text-fg-muted">
           {t("officerOps.showingPreviewOf", {
@@ -80,62 +160,230 @@ export default function DepartmentPerformanceView({
             total: grievances.length,
           })}
         </p>
-        <SelectFilter
-          id="dept-time-filter"
-          label={t("officerOps.timeFilterAria")}
-          value={days}
-          onChange={setDays}
-          options={timeOptions}
-          className="w-full sm:w-48"
-        />
+        <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:justify-end">
+          <SelectFilter
+            id="dept-time-filter"
+            label={t("officerOps.timeFilterAria")}
+            value={days}
+            onChange={setDays}
+            options={timeOptions}
+            className="w-full sm:w-44"
+          />
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={handleDownloadCsv}
+            className="w-full sm:w-auto"
+          >
+            <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
+            Download CSV
+          </Button>
+        </div>
       </section>
 
-      {/* Stacked Workload Bar Summary */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
-        <h2 className="text-base font-semibold text-fg">{t("officerOps.deptPreviewTitle")}</h2>
-        <p className="mt-0.5 text-xs text-fg-muted">{t("officerOps.deptPreviewSubtitle")}</p>
-        <ul className="mt-4 space-y-3.5">
+      {/* Large Interactive Circular Progress Rings per Department */}
+      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-fg">{t("officerOps.deptPreviewTitle")}</h2>
+            <p className="mt-0.5 text-xs text-fg-muted">
+              Live database metrics — click any department circle to filter the table below.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-fg-secondary">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-brand-600 dark:bg-brand-400" aria-hidden="true" />
+              {t("officerOps.colResolved")}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-info-solid" aria-hidden="true" />
+              {t("officerOps.colInProgress")}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-warning-solid" aria-hidden="true" />
+              {t("officerOps.colPending")}
+            </span>
+            {selectedDept && (
+              <button
+                type="button"
+                onClick={() => setSelectedDept(null)}
+                className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface-elevated px-2.5 py-0.5 text-[11px] font-semibold text-fg transition-colors hover:bg-surface-subtle"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                Show All
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {rows.map((row) => {
-            const scale = (n: number) => (maxAssigned > 0 ? `${(n / maxAssigned) * 100}%` : "0%");
+            const isSelected = selectedDept === row.department;
+            const radius = 58;
+            const circumference = 2 * Math.PI * radius;
+            const resolvedLen = row.assigned > 0 ? (row.resolved / row.assigned) * circumference : 0;
+            const inProgressLen =
+              row.assigned > 0 ? (row.inProgress / row.assigned) * circumference : 0;
+            const pendingLen = row.assigned > 0 ? (row.pending / row.assigned) * circumference : 0;
+
             return (
-              <li key={row.department} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate font-medium text-fg">{row.department}</span>
-                  <span className="shrink-0 font-mono text-fg-secondary">
-                    {row.assigned} ({row.rate}%)
+              <div
+                key={row.department}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                onClick={() =>
+                  setSelectedDept((curr) => (curr === row.department ? null : row.department))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedDept((curr) => (curr === row.department ? null : row.department));
+                  }
+                }}
+                className={cn(
+                  "group flex cursor-pointer flex-col items-center rounded-2xl border p-5 text-center transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500",
+                  isSelected
+                    ? "border-brand-600 bg-accent-soft/45 ring-2 ring-brand-500/25"
+                    : "border-border-subtle bg-surface-elevated/40 hover:border-border-strong hover:bg-surface-elevated/80",
+                )}
+              >
+                {/* Big circular multi-segment donut chart */}
+                <div className="relative flex h-40 w-40 items-center justify-center">
+                  <svg
+                    viewBox="0 0 144 144"
+                    className="h-full w-full -rotate-90"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="72"
+                      cy="72"
+                      r={radius}
+                      fill="none"
+                      strokeWidth="13"
+                      className="stroke-surface-subtle"
+                    />
+                    {resolvedLen > 0 && (
+                      <circle
+                        cx="72"
+                        cy="72"
+                        r={radius}
+                        fill="none"
+                        strokeWidth="13"
+                        strokeLinecap="butt"
+                        strokeDasharray={`${resolvedLen} ${circumference}`}
+                        strokeDashoffset={0}
+                        className="stroke-brand-600 transition-all duration-500 dark:stroke-brand-400"
+                      />
+                    )}
+                    {inProgressLen > 0 && (
+                      <circle
+                        cx="72"
+                        cy="72"
+                        r={radius}
+                        fill="none"
+                        strokeWidth="13"
+                        strokeLinecap="butt"
+                        strokeDasharray={`${inProgressLen} ${circumference}`}
+                        strokeDashoffset={-resolvedLen}
+                        className="stroke-info-solid transition-all duration-500"
+                      />
+                    )}
+                    {pendingLen > 0 && (
+                      <circle
+                        cx="72"
+                        cy="72"
+                        r={radius}
+                        fill="none"
+                        strokeWidth="13"
+                        strokeLinecap="butt"
+                        strokeDasharray={`${pendingLen} ${circumference}`}
+                        strokeDashoffset={-(resolvedLen + inProgressLen)}
+                        className="stroke-warning-solid transition-all duration-500"
+                      />
+                    )}
+                  </svg>
+
+                  <div className="absolute inset-0 flex flex-col items-center justify-center px-3">
+                    <span
+                      className={cn(
+                        "font-mono text-2xl font-bold tracking-tight",
+                        row.assigned > 0 ? "text-fg" : "text-fg-muted",
+                      )}
+                    >
+                      {row.rate}%
+                    </span>
+                    <span className="mt-0.5 text-[11px] font-medium text-fg-secondary">
+                      {row.assigned} {row.assigned === 1 ? "case" : "cases"}
+                    </span>
+                    <span className="text-[10px] text-fg-muted">resolved</span>
+                  </div>
+                </div>
+
+                {/* Department name */}
+                <h3 className="mt-3 line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-snug text-fg">
+                  {row.department}
+                </h3>
+
+                {/* Live mini breakdown badges */}
+                <div className="mt-3 grid w-full grid-cols-3 gap-1.5 text-[11px]">
+                  <div className="rounded-lg bg-accent-soft/70 px-2 py-1.5">
+                    <p className="font-mono font-bold text-accent-text">{row.resolved}</p>
+                    <p className="truncate text-[10px] text-fg-muted">{t("officerOps.colResolved")}</p>
+                  </div>
+                  <div className="rounded-lg bg-info-soft/80 px-2 py-1.5">
+                    <p className="font-mono font-bold text-info-text">{row.inProgress}</p>
+                    <p className="truncate text-[10px] text-fg-muted">{t("officerOps.colInProgress")}</p>
+                  </div>
+                  <div className="rounded-lg bg-warning-soft/80 px-2 py-1.5">
+                    <p className="font-mono font-bold text-warning-text">{row.pending}</p>
+                    <p className="truncate text-[10px] text-fg-muted">{t("officerOps.colPending")}</p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex w-full items-center justify-between gap-2 border-t border-border-subtle pt-2.5 text-[11px]">
+                  <span
+                    className={cn(
+                      "font-medium",
+                      row.overdue > 0 ? "text-danger-text" : "text-fg-muted",
+                    )}
+                  >
+                    {row.overdue > 0 ? `${row.overdue} overdue` : row.trend}
                   </span>
+                  <Link
+                    href={`/officer/grievances?q=${encodeURIComponent(row.department)}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-0.5 font-semibold text-accent-text hover:underline"
+                  >
+                    View cases
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
                 </div>
-                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-                  {row.resolved > 0 && (
-                    <div
-                      className="h-full bg-brand-600 dark:bg-brand-400"
-                      style={{ width: scale(row.resolved) }}
-                      title={`${t("officerOps.colResolved")}: ${row.resolved}`}
-                    />
-                  )}
-                  {row.inProgress > 0 && (
-                    <div
-                      className="h-full bg-info-solid"
-                      style={{ width: scale(row.inProgress) }}
-                      title={`${t("officerOps.colInProgress")}: ${row.inProgress}`}
-                    />
-                  )}
-                  {row.pending > 0 && (
-                    <div
-                      className="h-full bg-warning-solid"
-                      style={{ width: scale(row.pending) }}
-                      title={`${t("officerOps.colPending")}: ${row.pending}`}
-                    />
-                  )}
-                </div>
-              </li>
+              </div>
             );
           })}
-        </ul>
+        </div>
       </section>
 
       {/* Consistent Department Metrics Table */}
       <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
+        {selectedDept && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-accent-soft/40 px-5 py-2.5 text-xs">
+            <span className="font-medium text-fg">
+              Showing metrics for <strong className="text-accent-text">{selectedDept}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedDept(null)}
+              className="inline-flex items-center gap-1 font-semibold text-accent-text hover:underline"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Clear filter
+            </button>
+          </div>
+        )}
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[780px] text-left text-sm">
             <thead className="bg-surface-elevated text-xs font-semibold uppercase tracking-wide text-fg-muted">
@@ -167,7 +415,7 @@ export default function DepartmentPerformanceView({
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
-              {rows.map((row) => (
+              {visibleRows.map((row) => (
                 <tr key={row.department} className="hover:bg-surface-elevated/50">
                   <td className="px-5 py-4 font-medium text-fg">{row.department}</td>
                   <td className="px-5 py-4 text-center font-mono font-semibold text-fg">
@@ -186,7 +434,7 @@ export default function DepartmentPerformanceView({
                     {row.overdue}
                   </td>
                   <td className="px-5 py-4 text-center font-mono text-fg-secondary">{row.rate}%</td>
-                  <td className="px-5 py-4 text-xs text-fg-secondary">{row.trend} (mock)</td>
+                  <td className="px-5 py-4 text-xs text-fg-secondary">{row.trend}</td>
                 </tr>
               ))}
             </tbody>
@@ -194,7 +442,7 @@ export default function DepartmentPerformanceView({
         </div>
 
         <ul className="divide-y divide-border-subtle md:hidden">
-          {rows.map((row) => (
+          {visibleRows.map((row) => (
             <li key={row.department} className="space-y-2.5 p-4">
               <div className="flex items-start justify-between gap-2">
                 <p className="text-sm font-semibold text-fg">{row.department}</p>

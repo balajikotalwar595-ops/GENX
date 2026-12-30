@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Database,
-  Download,
   Globe2,
   LogOut,
   MapPin,
@@ -61,6 +60,20 @@ interface CitizenPreferences {
 }
 
 const PREFS_STORAGE_KEY = "nextciv-citizen-prefs-v1";
+const PERM_DISABLED_STORAGE_KEY = "nextciv-perm-disabled-v1";
+
+type DisabledPermissionsMap = Partial<Record<keyof PermissionStates, boolean>>;
+
+function loadDisabledPerms(): DisabledPermissionsMap {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(PERM_DISABLED_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as DisabledPermissionsMap;
+  } catch {
+    return {};
+  }
+}
 
 const DEFAULT_PREFS: CitizenPreferences = {
   statusAlerts: true,
@@ -184,6 +197,7 @@ export default function SettingsClient() {
     microphone: "checking",
     clipboard: "checking",
   });
+  const [disabledPerms, setDisabledPerms] = useState<DisabledPermissionsMap>({});
   const [requestingKey, setRequestingKey] = useState<keyof PermissionStates | null>(null);
   const [permFeedback, setPermFeedback] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<CitizenPreferences>(DEFAULT_PREFS);
@@ -234,6 +248,7 @@ export default function SettingsClient() {
 
   useEffect(() => {
     setPrefs(loadPrefs());
+    setDisabledPerms(loadDisabledPerms());
     void refreshPermissions();
     refreshStorageCounts();
     window.addEventListener(COMPLAINTS_UPDATED_EVENT, refreshStorageCounts);
@@ -257,6 +272,45 @@ export default function SettingsClient() {
       return next;
     });
     showToast("Preference saved");
+  };
+
+  const saveDisabledPerms = (next: DisabledPermissionsMap): void => {
+    setDisabledPerms(next);
+    try {
+      window.localStorage.setItem(PERM_DISABLED_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handlePermissionToggle = async (
+    key: keyof PermissionStates,
+    title: string,
+    currentlyEnabled: boolean,
+  ): Promise<void> => {
+    if (currentlyEnabled) {
+      const next = { ...disabledPerms, [key]: true };
+      saveDisabledPerms(next);
+      setPermFeedback(
+        `${title} turned off in NEXTCIV. To also revoke browser-level permission, update it in your browser's address bar site settings.`,
+      );
+      showToast(`${title} turned off`);
+      return;
+    }
+
+    if (disabledPerms[key]) {
+      const next = { ...disabledPerms };
+      delete next[key];
+      saveDisabledPerms(next);
+    }
+
+    if (permissions[key] === "granted") {
+      setPermFeedback(`${title} enabled for NEXTCIV.`);
+      showToast(`${title} enabled`);
+      return;
+    }
+
+    await requestPermission(key);
   };
 
   const requestPermission = async (key: keyof PermissionStates): Promise<void> => {
@@ -328,25 +382,6 @@ export default function SettingsClient() {
     }
   };
 
-  const handleExportData = async (): Promise<void> => {
-    const dbComplaints = await fetchComplaintsFromApi();
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      account: user ? { name: user.displayName, email: user.email } : null,
-      preferences: prefs,
-      submittedComplaints: dbComplaints,
-      notifications: loadNotifications(),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `nextciv-citizen-data-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    showToast("Exported your NEXTCIV data");
-  };
-
   const handleClearNotifications = (): void => {
     clearAllNotifications();
     refreshStorageCounts();
@@ -360,10 +395,12 @@ export default function SettingsClient() {
       window.localStorage.removeItem("nextciv-notifications-v1");
       window.localStorage.removeItem("nextciv-notifications-v2");
       window.localStorage.removeItem(PREFS_STORAGE_KEY);
+      window.localStorage.removeItem(PERM_DISABLED_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
     setPrefs(DEFAULT_PREFS);
+    setDisabledPerms({});
     refreshStorageCounts();
     setResetDialogOpen(false);
     showToast("Local complaints, notifications & preferences reset");
@@ -371,7 +408,9 @@ export default function SettingsClient() {
     window.dispatchEvent(new Event("nextciv-notifications-updated"));
   };
 
-  const grantedCount = Object.values(permissions).filter((s) => s === "granted").length;
+  const grantedCount = (Object.keys(permissions) as Array<keyof PermissionStates>).filter(
+    (k) => permissions[k] === "granted" && !disabledPerms[k],
+  ).length;
 
   const navTabs: Array<{
     key: SettingsSection;
@@ -575,10 +614,13 @@ export default function SettingsClient() {
                 {permissionItems.map(({ key, title, description, usedIn, Icon }) => {
                   const state = permissions[key];
                   const isBusy = requestingKey === key;
+                  const isEnabled = state === "granted" && !disabledPerms[key];
+                  const effectivePillState: PermissionStatusState =
+                    state === "granted" && disabledPerms[key] ? "prompt" : state;
                   return (
                     <li
                       key={key}
-                      className="flex flex-col gap-3 py-4 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex items-start justify-between gap-4 py-4 first:pt-1 last:pb-0 sm:items-center"
                     >
                       <div className="flex min-w-0 items-start gap-3.5">
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-elevated text-info-text ring-1 ring-border-subtle">
@@ -587,7 +629,7 @@ export default function SettingsClient() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-semibold text-fg">{title}</p>
-                            <StatusPill state={state} />
+                            <StatusPill state={effectivePillState} />
                           </div>
                           <p className="mt-1 text-xs leading-relaxed text-fg-secondary">
                             {description}
@@ -598,23 +640,26 @@ export default function SettingsClient() {
                         </div>
                       </div>
 
-                      <div className="shrink-0 sm:pl-2">
-                        <Button
+                      <div className="shrink-0 pt-1 sm:pl-2 sm:pt-0">
+                        <button
                           type="button"
-                          variant={state === "granted" ? "secondary" : "primary"}
-                          size="sm"
-                          disabled={isBusy || state === "unsupported"}
-                          onClick={() => void requestPermission(key)}
-                          className="w-full sm:w-auto"
+                          role="switch"
+                          aria-checked={isEnabled}
+                          aria-label={title}
+                          disabled={isBusy || state === "unsupported" || state === "checking"}
+                          onClick={() => void handlePermissionToggle(key, title, isEnabled)}
+                          className={cn(
+                            "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50",
+                            isEnabled ? "bg-brand-600" : "bg-border-strong",
+                          )}
                         >
-                          {isBusy
-                            ? "Requesting..."
-                            : state === "granted"
-                              ? "Re-check"
-                              : state === "denied"
-                                ? "Try Again"
-                                : "Allow Access"}
-                        </Button>
+                          <span
+                            className={cn(
+                              "inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform",
+                              isEnabled ? "translate-x-6" : "translate-x-1",
+                            )}
+                          />
+                        </button>
                       </div>
                     </li>
                   );
@@ -897,15 +942,6 @@ export default function SettingsClient() {
                 </div>
 
                 <div className="mt-4 flex flex-wrap gap-2.5">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void handleExportData()}
-                  >
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                    Export My Data (JSON)
-                  </Button>
                   <Button
                     type="button"
                     variant="secondary"

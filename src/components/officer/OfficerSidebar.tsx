@@ -160,7 +160,7 @@ export default function OfficerSidebar({ items, activeKey, open, onClose }: Offi
             <div className="rounded-xl border border-border-subtle bg-surface-elevated/70 p-3">
               <div className="flex items-center gap-2.5">
                 <Link
-                  href="/login"
+                  href="/login?from=officer"
                   onClick={onClose}
                   className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-surface text-fg-secondary transition-colors hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
                   aria-label={user ? user.displayName || user.email || "Account" : "Login"}
@@ -191,9 +191,6 @@ export default function OfficerSidebar({ items, activeKey, open, onClose }: Offi
                   </p>
                 </div>
               </div>
-              <p className="mt-2 border-t border-border-subtle pt-2 text-[10px] leading-relaxed text-fg-muted">
-                {t("officerOps.officerProfileNote")}
-              </p>
             </div>
           </div>
         </div>

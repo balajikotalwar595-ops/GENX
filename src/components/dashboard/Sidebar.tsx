@@ -178,7 +178,7 @@ export default function Sidebar({
               </p>
 
               <Link
-                href="/login"
+                href="/login?from=citizen"
                 onClick={onClose}
                 className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-surface-elevated"
                 aria-label={user ? user.displayName || user.email || "Account" : "Login"}

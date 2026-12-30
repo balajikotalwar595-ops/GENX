@@ -1181,7 +1181,7 @@ export default function AiIntakeAssistant({
         {/* Main guided chat column */}
         <section
           ref={chatSectionRef}
-          className="relative flex min-h-[560px] flex-col overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card sm:min-h-[640px] lg:min-h-[680px] xl:col-span-2"
+          className="relative flex min-h-[660px] flex-col overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card sm:min-h-[760px] lg:min-h-[820px] xl:col-span-2"
         >
           <div className="flex items-center justify-between gap-2.5 border-b border-border-subtle px-4 py-3.5 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -1493,7 +1493,7 @@ export default function AiIntakeAssistant({
           )}
 
           {/* Conversation thread */}
-          <div className="min-h-[380px] flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:min-h-[460px] sm:px-5">
+          <div className="min-h-[480px] flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:min-h-[580px] lg:min-h-[640px] sm:px-5">
             {messages.length === 0 && !streaming && (
               <div className="space-y-4">
                 <div>
