@@ -660,6 +660,7 @@ export const navItems: NavItem[] = [
   { key: "submit", label: "Submit Complaint", href: "/complaints/new" },
   { key: "track", label: "Track Complaint", href: "/track" },
   { key: "notifications", label: "Notifications", href: "/notifications" },
+  { key: "privacy", label: "Privacy & Policy", href: "/privacy" },
   { key: "settings", label: "Settings", href: "/settings" },
 ];
 

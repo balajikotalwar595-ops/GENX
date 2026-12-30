@@ -61,6 +61,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!parsed.data.submittedByUid?.trim() || !parsed.data.submittedByEmail?.trim()) {
+      return secureJson(
+        { error: "Login required. Please sign in to submit a complaint." },
+        401,
+      );
+    }
+
     const result = await createComplaintWithIntelligenceInDb(parsed.data);
     // Citizen responses must never expose other people's complaint IDs, titles, or relatedIds.
     // Full similarCases, duplicateSuggestions, and relatedIds are available on GET /api/officer/grievances/[id].

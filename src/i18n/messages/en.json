@@ -59,6 +59,7 @@
     "profile": "Profile",
     "account": "Account",
     "settings": "Settings",
+    "privacy": "Privacy & Policy",
     "officerDashboard": "Officer Dashboard",
     "overview": "Overview",
     "assignedGrievances": "Grievances",
@@ -83,6 +84,7 @@
     "notifications": "Notifications",
     "profile": "Profile",
     "settings": "Settings",
+    "privacy": "Privacy & Policy",
     "officerDashboard": "Officer Dashboard",
     "officerGrievances": "Grievances",
     "officerCase": "Case {id}",
@@ -97,6 +99,11 @@
     "officerHistory": "Resolution History",
     "officerReports": "Reports & Analytics",
     "officerSettings": "Officer Settings"
+  },
+  "privacy": {
+    "eyebrow": "Trust & Governance",
+    "title": "Privacy & Policy",
+    "description": "How NEXTCIV protects citizen identity, redacts PII before AI, enforces human-in-the-loop governance, and secures civic records."
   },
   "status": {
     "pending": "Pending",

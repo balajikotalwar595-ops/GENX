@@ -31,6 +31,7 @@ import Dialog from "@/components/ui/Dialog";
 import { WARD_OPTIONS } from "@/data/dashboard";
 import { LOCALE_OPTIONS, type Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/provider";
+import { SETTINGS_CONTENT, type SettingsPageCopy } from "@/i18n/settingsContent";
 import { COMPLAINTS_UPDATED_EVENT, fetchComplaintsFromApi } from "@/lib/complaintStore";
 import { cn } from "@/lib/format";
 import {
@@ -107,12 +108,18 @@ async function queryBrowserPermission(name: string): Promise<PermissionStatusSta
   }
 }
 
-function StatusPill({ state }: { state: PermissionStatusState }) {
+function StatusPill({
+  state,
+  labels,
+}: {
+  state: PermissionStatusState;
+  labels: SettingsPageCopy["statusPills"];
+}) {
   if (state === "granted") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-semibold text-accent-text ring-1 ring-accent-ring">
         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-        Allowed
+        {labels.granted}
       </span>
     );
   }
@@ -120,27 +127,27 @@ function StatusPill({ state }: { state: PermissionStatusState }) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] font-semibold text-danger-text ring-1 ring-danger-ring">
         <XCircle className="h-3 w-3" aria-hidden="true" />
-        Blocked
+        {labels.denied}
       </span>
     );
   }
   if (state === "unsupported") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-surface-elevated px-2.5 py-0.5 text-[11px] font-semibold text-fg-muted ring-1 ring-border-subtle">
-        Unsupported
+        {labels.unsupported}
       </span>
     );
   }
   if (state === "checking") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-surface-elevated px-2.5 py-0.5 text-[11px] font-medium text-fg-muted ring-1 ring-border-subtle">
-        Checking...
+        {labels.checking}
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-warning-text ring-1 ring-warning-ring">
-      Not Asked
+      {labels.prompt}
     </span>
   );
 }
@@ -188,6 +195,7 @@ export default function SettingsClient() {
   const { user, logout } = useAuth();
   const { preference, resolvedTheme, setPreference } = useTheme();
   const { locale, setLocale, t } = useI18n();
+  const copy = SETTINGS_CONTENT[locale] ?? SETTINGS_CONTENT.en;
 
   const [activeTab, setActiveTab] = useState<SettingsSection>("permissions");
   const [permissions, setPermissions] = useState<PermissionStates>({
@@ -261,6 +269,10 @@ export default function SettingsClient() {
     };
   }, [refreshPermissions, refreshStorageCounts]);
 
+  useEffect(() => {
+    setPermFeedback(null);
+  }, [locale]);
+
   const updatePref = <K extends keyof CitizenPreferences>(key: K, value: CitizenPreferences[K]) => {
     setPrefs((prev) => {
       const next = { ...prev, [key]: value };
@@ -271,7 +283,7 @@ export default function SettingsClient() {
       }
       return next;
     });
-    showToast("Preference saved");
+    showToast(copy.toasts.prefSaved);
   };
 
   const saveDisabledPerms = (next: DisabledPermissionsMap): void => {
@@ -291,10 +303,8 @@ export default function SettingsClient() {
     if (currentlyEnabled) {
       const next = { ...disabledPerms, [key]: true };
       saveDisabledPerms(next);
-      setPermFeedback(
-        `${title} turned off in NEXTCIV. To also revoke browser-level permission, update it in your browser's address bar site settings.`,
-      );
-      showToast(`${title} turned off`);
+      setPermFeedback(copy.permissionsSection.feedbackDisabled(title));
+      showToast(copy.toasts.permTurnedOff(title));
       return;
     }
 
@@ -305,8 +315,8 @@ export default function SettingsClient() {
     }
 
     if (permissions[key] === "granted") {
-      setPermFeedback(`${title} enabled for NEXTCIV.`);
-      showToast(`${title} enabled`);
+      setPermFeedback(copy.permissionsSection.feedbackEnabled(title));
+      showToast(copy.toasts.permEnabled(title));
       return;
     }
 
@@ -326,7 +336,7 @@ export default function SettingsClient() {
         const stream = await navigator.mediaDevices.getUserMedia({ video: true });
         stream.getTracks().forEach((track) => track.stop());
         setPermissions((p) => ({ ...p, camera: "granted" }));
-        setPermFeedback("Camera access granted for civic evidence photos.");
+        setPermFeedback(copy.permissionsSection.feedbackCameraGranted);
       } else if (key === "microphone") {
         if (!navigator.mediaDevices?.getUserMedia) {
           setPermissions((p) => ({ ...p, microphone: "unsupported" }));
@@ -335,7 +345,7 @@ export default function SettingsClient() {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         stream.getTracks().forEach((track) => track.stop());
         setPermissions((p) => ({ ...p, microphone: "granted" }));
-        setPermFeedback("Microphone access granted for voice reporting.");
+        setPermFeedback(copy.permissionsSection.feedbackMicGranted);
       } else if (key === "location") {
         if (!("geolocation" in navigator)) {
           setPermissions((p) => ({ ...p, location: "unsupported" }));
@@ -349,7 +359,7 @@ export default function SettingsClient() {
           );
         });
         setPermissions((p) => ({ ...p, location: "granted" }));
-        setPermFeedback("Location access granted for complaint GPS pinning.");
+        setPermFeedback(copy.permissionsSection.feedbackLocGranted);
       } else if (key === "notifications") {
         if (typeof window === "undefined" || !("Notification" in window)) {
           setPermissions((p) => ({ ...p, notifications: "unsupported" }));
@@ -360,8 +370,8 @@ export default function SettingsClient() {
         setPermissions((p) => ({ ...p, notifications: mapped }));
         setPermFeedback(
           mapped === "granted"
-            ? "Browser notifications enabled for complaint updates."
-            : "Notification permission was not granted.",
+            ? copy.permissionsSection.feedbackNotifGranted
+            : copy.permissionsSection.feedbackNotifDenied,
         );
       } else if (key === "clipboard") {
         if (!navigator.clipboard?.writeText) {
@@ -370,13 +380,11 @@ export default function SettingsClient() {
         }
         await navigator.clipboard.writeText("NEXTCIV");
         setPermissions((p) => ({ ...p, clipboard: "granted" }));
-        setPermFeedback("Clipboard access verified for Ticket ID copy.");
+        setPermFeedback(copy.permissionsSection.feedbackClipboardGranted);
       }
     } catch {
       setPermissions((p) => ({ ...p, [key]: "denied" }));
-      setPermFeedback(
-        "Permission was blocked or dismissed. You can allow it anytime from your browser's address bar lock/site settings icon.",
-      );
+      setPermFeedback(copy.permissionsSection.feedbackBlocked);
     } finally {
       setRequestingKey(null);
     }
@@ -385,7 +393,7 @@ export default function SettingsClient() {
   const handleClearNotifications = (): void => {
     clearAllNotifications();
     refreshStorageCounts();
-    showToast("All notifications cleared");
+    showToast(copy.toasts.notifsCleared);
   };
 
   const handleResetLocalData = (): void => {
@@ -403,7 +411,7 @@ export default function SettingsClient() {
     setDisabledPerms({});
     refreshStorageCounts();
     setResetDialogOpen(false);
-    showToast("Local complaints, notifications & preferences reset");
+    showToast(copy.toasts.dataReset);
     window.dispatchEvent(new Event("nextciv-complaints-updated"));
     window.dispatchEvent(new Event("nextciv-notifications-updated"));
   };
@@ -420,26 +428,26 @@ export default function SettingsClient() {
   }> = [
     {
       key: "permissions",
-      label: "Device Permissions",
-      subtitle: `${grantedCount}/5 enabled`,
+      label: copy.tabs.permissionsLabel,
+      subtitle: copy.tabs.permissionsSub(grantedCount, 5),
       Icon: Shield,
     },
     {
       key: "appearance",
-      label: "Appearance & Language",
-      subtitle: `${resolvedTheme === "dark" ? "Dark" : "Light"} · ${locale.toUpperCase()}`,
+      label: copy.tabs.appearanceLabel,
+      subtitle: `${resolvedTheme === "dark" ? t("common.themeDark") : t("common.themeLight")} · ${locale.toUpperCase()}`,
       Icon: Palette,
     },
     {
       key: "preferences",
-      label: "Alerts & Defaults",
-      subtitle: "Notifications & ward",
+      label: copy.tabs.preferencesLabel,
+      subtitle: copy.tabs.preferencesSub,
       Icon: SlidersHorizontal,
     },
     {
       key: "account",
-      label: "Account & Data",
-      subtitle: user ? "Signed in" : "Guest session",
+      label: copy.tabs.accountLabel,
+      subtitle: user ? copy.tabs.accountSignedIn : copy.tabs.accountGuest,
       Icon: Database,
     },
   ];
@@ -453,37 +461,27 @@ export default function SettingsClient() {
   }> = [
     {
       key: "camera",
-      title: "Camera Access",
-      description: "Capture live photos of potholes, broken streetlights, or civic issues directly while filing a complaint.",
-      usedIn: "Submit Complaint",
+      ...copy.permissionsSection.items.camera,
       Icon: Camera,
     },
     {
       key: "location",
-      title: "Location (GPS)",
-      description: "Automatically detect your coordinates and pin the exact spot on the ward map.",
-      usedIn: "Submit Complaint · Map",
+      ...copy.permissionsSection.items.location,
       Icon: MapPin,
     },
     {
       key: "notifications",
-      title: "Browser Notifications",
-      description: "Receive instant alerts when your complaint is registered, assigned, or resolved.",
-      usedIn: "Notifications · Track",
+      ...copy.permissionsSection.items.notifications,
       Icon: BellRing,
     },
     {
       key: "microphone",
-      title: "Microphone Access",
-      description: "Enable voice-assisted complaint description input in English, Hindi, or Marathi.",
-      usedIn: "Voice Input (Ready)",
+      ...copy.permissionsSection.items.microphone,
       Icon: Mic,
     },
     {
       key: "clipboard",
-      title: "Clipboard Copy",
-      description: "One-click copy for generated Complaint Ticket IDs and shareable tracking links.",
-      usedIn: "Submit · Track Complaint",
+      ...copy.permissionsSection.items.clipboard,
       Icon: ClipboardCheck,
     },
   ];
@@ -583,21 +581,23 @@ export default function SettingsClient() {
             <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
                 <div>
-                  <h3 className="text-base font-semibold text-fg">Device & Browser Permissions</h3>
+                  <h3 className="text-base font-semibold text-fg">
+                    {copy.permissionsSection.heading}
+                  </h3>
                   <p className="mt-0.5 text-xs text-fg-muted">
-                    Manage camera, GPS location, notifications, microphone, and clipboard access for NEXTCIV.
+                    {copy.permissionsSection.subheading}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
                     void refreshPermissions();
-                    showToast("Permission statuses refreshed");
+                    showToast(copy.toasts.permsRefreshed);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Refresh Status
+                  {copy.permissionsSection.refreshBtn}
                 </button>
               </div>
 
@@ -629,13 +629,13 @@ export default function SettingsClient() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-semibold text-fg">{title}</p>
-                            <StatusPill state={effectivePillState} />
+                            <StatusPill state={effectivePillState} labels={copy.statusPills} />
                           </div>
                           <p className="mt-1 text-xs leading-relaxed text-fg-secondary">
                             {description}
                           </p>
                           <p className="mt-1 text-[11px] font-medium text-fg-muted">
-                            Used in: {usedIn}
+                            {copy.permissionsSection.usedInLabel} {usedIn}
                           </p>
                         </div>
                       </div>
@@ -694,7 +694,7 @@ export default function SettingsClient() {
                         type="button"
                         onClick={() => {
                           setPreference(value);
-                          showToast(`Theme switched to ${label}`);
+                          showToast(copy.toasts.themeSwitched(label));
                         }}
                         aria-pressed={active}
                         className={cn(
@@ -744,7 +744,8 @@ export default function SettingsClient() {
                         type="button"
                         onClick={() => {
                           setLocale(code);
-                          showToast(`Language updated to ${nativeLabel}`);
+                          const nextCopy = SETTINGS_CONTENT[code] ?? SETTINGS_CONTENT.en;
+                          showToast(nextCopy.toasts.langUpdated(nativeLabel));
                         }}
                         aria-pressed={active}
                         lang={code}
@@ -784,9 +785,11 @@ export default function SettingsClient() {
                 <div className="flex items-center gap-2 border-b border-border-subtle pb-4">
                   <Bell className="h-4 w-4 text-info-text" aria-hidden="true" />
                   <div>
-                    <h3 className="text-base font-semibold text-fg">Notification Preferences</h3>
+                    <h3 className="text-base font-semibold text-fg">
+                      {copy.preferencesSection.notifHeading}
+                    </h3>
                     <p className="mt-0.5 text-xs text-fg-muted">
-                      Choose which grievance updates appear in your Notifications center.
+                      {copy.preferencesSection.notifSubheading}
                     </p>
                   </div>
                 </div>
@@ -795,29 +798,31 @@ export default function SettingsClient() {
                   <ToggleSwitch
                     checked={prefs.statusAlerts}
                     onChange={(v) => updatePref("statusAlerts", v)}
-                    label="Complaint Status Updates"
-                    description="Notify me when a complaint is registered, assigned, or resolved."
+                    label={copy.preferencesSection.statusAlertsLabel}
+                    description={copy.preferencesSection.statusAlertsDesc}
                   />
                   <ToggleSwitch
                     checked={prefs.incidentAlerts}
                     onChange={(v) => updatePref("incidentAlerts", v)}
-                    label="Community Incident Alerts"
-                    description="Alert me when similar complaints in my ward are grouped into an incident."
+                    label={copy.preferencesSection.incidentAlertsLabel}
+                    description={copy.preferencesSection.incidentAlertsDesc}
                   />
                   <ToggleSwitch
                     checked={prefs.verificationReminders}
                     onChange={(v) => updatePref("verificationReminders", v)}
-                    label="Resolution Verification Reminders"
-                    description="Remind me to confirm whether field work actually fixed the issue."
+                    label={copy.preferencesSection.verificationRemindersLabel}
+                    description={copy.preferencesSection.verificationRemindersDesc}
                   />
                 </div>
               </section>
 
               <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
                 <div className="border-b border-border-subtle pb-4">
-                  <h3 className="text-base font-semibold text-fg">Grievance & Privacy Defaults</h3>
+                  <h3 className="text-base font-semibold text-fg">
+                    {copy.preferencesSection.defaultsHeading}
+                  </h3>
                   <p className="mt-0.5 text-xs text-fg-muted">
-                    Speed up complaint filing and control what appears publicly.
+                    {copy.preferencesSection.defaultsSubheading}
                   </p>
                 </div>
 
@@ -825,16 +830,16 @@ export default function SettingsClient() {
                   <ToggleSwitch
                     checked={prefs.autoAttachWard}
                     onChange={(v) => updatePref("autoAttachWard", v)}
-                    label="Remember Default Ward"
-                    description="Keep your primary ward selected for faster complaint submission."
+                    label={copy.preferencesSection.rememberWardLabel}
+                    description={copy.preferencesSection.rememberWardDesc}
                   />
 
                   <div className="py-3.5">
                     <label htmlFor="default-ward-select" className="block text-sm font-medium text-fg">
-                      Default Ward
+                      {copy.preferencesSection.defaultWardLabel}
                     </label>
                     <p className="mt-0.5 text-xs text-fg-muted">
-                      Used as your home ward for community alerts and quick reporting.
+                      {copy.preferencesSection.defaultWardDesc}
                     </p>
                     <select
                       id="default-ward-select"
@@ -853,8 +858,8 @@ export default function SettingsClient() {
                   <ToggleSwitch
                     checked={prefs.hideNameOnPublicMap}
                     onChange={(v) => updatePref("hideNameOnPublicMap", v)}
-                    label="Hide My Name on Public Summaries"
-                    description="Show only your Complaint Ticket ID on shared ward hotspot views."
+                    label={copy.preferencesSection.hideNameLabel}
+                    description={copy.preferencesSection.hideNameDesc}
                   />
                 </div>
               </section>
@@ -866,9 +871,11 @@ export default function SettingsClient() {
             <>
               <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
                 <div className="border-b border-border-subtle pb-4">
-                  <h3 className="text-base font-semibold text-fg">Account & Session</h3>
+                  <h3 className="text-base font-semibold text-fg">
+                    {copy.accountSection.heading}
+                  </h3>
                   <p className="mt-0.5 text-xs text-fg-muted">
-                    Connected via Firebase Authentication.
+                    {copy.accountSection.subheading}
                   </p>
                 </div>
 
@@ -893,20 +900,22 @@ export default function SettingsClient() {
                     </span>
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-fg">
-                        {user ? user.displayName || "Signed-in Citizen" : "Not signed in"}
+                        {user
+                          ? user.displayName || copy.accountSection.signedInFallback
+                          : copy.accountSection.notSignedIn}
                       </p>
                       <p className="truncate text-xs text-fg-muted">
-                        {user?.email ?? "Sign in with Google or Email to link your complaints."}
+                        {user?.email ?? copy.accountSection.signInHint}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
                     <Link
-                      href="/login"
+                      href="/login?from=citizen"
                       className="inline-flex h-9 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated px-3.5 text-xs font-semibold text-fg transition-colors hover:border-border-strong"
                     >
-                      {user ? "Manage Account" : "Sign In / Sign Up"}
+                      {user ? copy.accountSection.manageAccountBtn : copy.accountSection.signInBtn}
                     </Link>
                     {user && (
                       <button
@@ -915,7 +924,7 @@ export default function SettingsClient() {
                         className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-danger-ring bg-danger-soft px-3.5 text-xs font-semibold text-danger-text transition-colors hover:opacity-90"
                       >
                         <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                        Logout
+                        {copy.accountSection.logoutBtn}
                       </button>
                     )}
                   </div>
@@ -924,19 +933,25 @@ export default function SettingsClient() {
 
               <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
                 <div className="border-b border-border-subtle pb-4">
-                  <h3 className="text-base font-semibold text-fg">Local Data & Storage</h3>
+                  <h3 className="text-base font-semibold text-fg">
+                    {copy.accountSection.localDataHeading}
+                  </h3>
                   <p className="mt-0.5 text-xs text-fg-muted">
-                    Export or clear complaints, notifications, and settings saved on this device.
+                    {copy.accountSection.localDataSubheading}
                   </p>
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-border-subtle bg-surface-elevated/60 p-3.5">
-                    <p className="text-xs text-fg-muted">Submitted Complaints</p>
+                    <p className="text-xs text-fg-muted">
+                      {copy.accountSection.submittedComplaintsLabel}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-fg">{storedStats.complaints}</p>
                   </div>
                   <div className="rounded-xl border border-border-subtle bg-surface-elevated/60 p-3.5">
-                    <p className="text-xs text-fg-muted">Saved Notifications</p>
+                    <p className="text-xs text-fg-muted">
+                      {copy.accountSection.savedNotificationsLabel}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-fg">{storedStats.notifications}</p>
                   </div>
                 </div>
@@ -949,7 +964,7 @@ export default function SettingsClient() {
                     onClick={handleClearNotifications}
                   >
                     <Bell className="h-4 w-4" aria-hidden="true" />
-                    Clear Notifications
+                    {copy.accountSection.clearNotificationsBtn}
                   </Button>
                   <button
                     type="button"
@@ -957,7 +972,7 @@ export default function SettingsClient() {
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-danger-ring bg-danger-soft px-3 text-xs font-semibold text-danger-text transition-colors hover:opacity-90"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Reset Local Data
+                    {copy.accountSection.resetLocalDataBtn}
                   </button>
                 </div>
               </section>
@@ -969,12 +984,12 @@ export default function SettingsClient() {
       <Dialog
         open={resetDialogOpen}
         onClose={() => setResetDialogOpen(false)}
-        title="Reset Local Data?"
-        description="This will remove locally saved complaints, notifications, and custom preferences on this browser."
+        title={copy.accountSection.resetDialogTitle}
+        description={copy.accountSection.resetDialogDesc}
       >
         <div className="flex flex-wrap justify-end gap-2.5">
           <Button type="button" variant="secondary" onClick={() => setResetDialogOpen(false)}>
-            Cancel
+            {copy.accountSection.cancelBtn}
           </Button>
           <button
             type="button"
@@ -982,7 +997,7 @@ export default function SettingsClient() {
             className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-danger-solid px-4 text-sm font-semibold text-white transition-colors hover:opacity-90"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
-            Reset Everything
+            {copy.accountSection.resetConfirmBtn}
           </button>
         </div>
       </Dialog>

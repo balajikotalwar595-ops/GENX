@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
 import Sidebar from "./Sidebar";
@@ -42,6 +43,7 @@ function resolveCitizenNavKey(pathname: string): string {
   if (pathname.startsWith("/track")) return "track";
   if (pathname.startsWith("/notifications")) return "notifications";
   if (pathname.startsWith("/settings")) return "settings";
+  if (pathname.startsWith("/privacy")) return "privacy";
   if (pathname.startsWith("/profile")) return "profile";
   return "dashboard";
 }
@@ -154,7 +156,13 @@ export default function DashboardShell({
           {children}
         </main>
         <footer className="border-t border-border-subtle bg-surface/70 px-4 py-4 text-center text-xs text-fg-muted sm:px-6 lg:px-8">
-          © 2026 NEXTCIV · Citizen Grievance Redressal Platform
+          <span>© 2026 NEXTCIV · Citizen Grievance Redressal Platform</span>
+          <span className="mx-2 opacity-50" aria-hidden="true">
+            ·
+          </span>
+          <Link href="/privacy" className="font-medium text-fg-secondary hover:text-accent-text hover:underline">
+            {t("nav.privacy")}
+          </Link>
         </footer>
       </div>
     </div>

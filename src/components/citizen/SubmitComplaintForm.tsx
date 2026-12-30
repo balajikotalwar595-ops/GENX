@@ -293,6 +293,10 @@ export default function SubmitComplaintForm({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setSubmitError(null);
+    if (!user?.uid || !user?.email) {
+      setSubmitError("Login required. Please sign in to submit a complaint.");
+      return;
+    }
     const validationErrors = validate();
     setErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) {

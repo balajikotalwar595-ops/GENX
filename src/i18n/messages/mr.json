@@ -59,6 +59,7 @@
     "profile": "प्रोफाइल",
     "account": "खाते",
     "settings": "सेटिंग्ज",
+    "privacy": "गोपनीयता व धोरण",
     "officerDashboard": "अधिकारी डॅशबोर्ड",
     "overview": "आढावा",
     "assignedGrievances": "तक्रारी",
@@ -83,6 +84,7 @@
     "notifications": "सूचना",
     "profile": "प्रोफाइल",
     "settings": "सेटिंग्ज",
+    "privacy": "गोपनीयता व धोरण",
     "officerDashboard": "अधिकारी डॅशबोर्ड",
     "officerGrievances": "तक्रारी",
     "officerCase": "प्रकरण {id}",
@@ -97,6 +99,11 @@
     "officerHistory": "निराकरण इतिहास",
     "officerReports": "अहवाल व विश्लेषण",
     "officerSettings": "अधिकारी सेटिंग्ज"
+  },
+  "privacy": {
+    "eyebrow": "विश्वास व प्रशासन",
+    "title": "गोपनीयता व धोरण",
+    "description": "NEXTCIV नागरिकांची ओळख कशी जपतो, AI पूर्वी PII कशी सुरक्षित ठेवतो आणि मानवी नियंत्रण कसे सुनिश्चित करतो."
   },
   "status": {
     "pending": "प्रलंबित",
