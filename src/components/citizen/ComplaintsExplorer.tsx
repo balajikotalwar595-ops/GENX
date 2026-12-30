@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Calendar, Eye, FilterX, Layers, Plus, Ticket, Trash2 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import TicketDetailsModal from "@/components/citizen/TicketDetailsModal";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
-import EmptyState from "@/components/ui/EmptyState";
 import { SearchInput, SelectFilter } from "@/components/ui/SearchAndFilters";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
 import {
@@ -16,25 +16,18 @@ import {
   deleteComplaintViaApi,
   fetchComplaintsFromApi,
   getTicketCode,
-  hideSampleComplaint,
-  loadDeletedSampleIds,
-  mergeDbAndSampleComplaints,
 } from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { ComplaintDetail } from "@/types/dashboard";
 
-interface ComplaintsExplorerProps {
-  complaints: ComplaintDetail[];
-}
-
-export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerProps) {
+export default function ComplaintsExplorer() {
   const { t, tCategory, locale } = useI18n();
+  const { user, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get("q") ?? "";
 
   const [submittedComplaints, setSubmittedComplaints] = useState<ComplaintDetail[]>([]);
-  const [deletedSampleIds, setDeletedSampleIds] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<ComplaintDetail | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
   const [selectedTicket, setSelectedTicket] = useState<ComplaintDetail | null>(null);
@@ -44,12 +37,12 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
   const [sort, setSort] = useState<string>("newest");
 
   useEffect(() => {
+    if (authLoading) return;
     let active = true;
     const sync = async (): Promise<void> => {
-      const dbRows = await fetchComplaintsFromApi();
+      const dbRows = await fetchComplaintsFromApi(user?.email ?? undefined);
       if (!active) return;
       setSubmittedComplaints(dbRows);
-      setDeletedSampleIds(loadDeletedSampleIds());
     };
     void sync();
     window.addEventListener(COMPLAINTS_UPDATED_EVENT, sync);
@@ -59,29 +52,22 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
       window.removeEventListener(COMPLAINTS_UPDATED_EVENT, sync);
       window.removeEventListener("storage", sync);
     };
-  }, []);
+  }, [authLoading, user?.email]);
 
   const submittedIdSet = useMemo(
     () => new Set(submittedComplaints.map((item) => item.id)),
     [submittedComplaints],
   );
 
-  const visibleComplaints = useMemo(
-    () => mergeDbAndSampleComplaints(submittedComplaints, complaints, deletedSampleIds),
-    [submittedComplaints, complaints, deletedSampleIds],
-  );
+  const visibleComplaints = submittedComplaints;
 
   const handleConfirmDelete = async (): Promise<void> => {
     if (!pendingDelete) return;
     setDeleting(true);
     try {
-      if (submittedIdSet.has(pendingDelete.id)) {
-        const ok = await deleteComplaintViaApi(pendingDelete.id, pendingDelete.title);
-        if (ok) {
-          setSubmittedComplaints((prev) => prev.filter((item) => item.id !== pendingDelete.id));
-        }
-      } else {
-        setDeletedSampleIds(hideSampleComplaint(pendingDelete.id));
+      const ok = await deleteComplaintViaApi(pendingDelete.id, pendingDelete.title);
+      if (ok) {
+        setSubmittedComplaints((prev) => prev.filter((item) => item.id !== pendingDelete.id));
       }
       setPendingDelete(null);
     } finally {
@@ -178,7 +164,10 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-fg-muted">
-          <p>{t("complaints.countSummary", { shown: filtered.length, total: visibleComplaints.length })}</p>
+          <p>
+            Showing {filtered.length} of {visibleComplaints.length}{" "}
+            {visibleComplaints.length === 1 ? "complaint" : "complaints"}
+          </p>
           {hasFilters && (
             <button
               type="button"
@@ -193,21 +182,22 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
       </section>
 
       {filtered.length === 0 ? (
-        <EmptyState
-          title={t("complaints.emptyTitle")}
-          description={t("complaints.emptyDesc")}
-          action={
-            <div className="flex flex-wrap justify-center gap-2.5">
+        <section className="flex min-h-[240px] flex-col items-center justify-center gap-4 rounded-2xl border border-border-subtle bg-surface p-8 text-center shadow-card">
+          <p className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">
+            Complaint not found
+          </p>
+          <div className="flex flex-wrap justify-center gap-2.5">
+            {hasFilters && (
               <Button variant="secondary" onClick={clearFilters}>
                 {t("common.clearFilters")}
               </Button>
-              <Button href="/complaints/new">
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                {t("dashboard.submitCta")}
-              </Button>
-            </div>
-          }
-        />
+            )}
+            <Button href="/complaints/new">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("dashboard.submitCta")}
+            </Button>
+          </div>
+        </section>
       ) : (
         <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
           <div className="hidden overflow-x-auto md:block">

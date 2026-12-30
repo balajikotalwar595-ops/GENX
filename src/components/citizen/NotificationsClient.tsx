@@ -24,11 +24,7 @@ const CATEGORY_STYLE = {
   System: { Icon: Info, style: "bg-surface-elevated text-fg-secondary ring-border-subtle" },
 } as const;
 
-interface NotificationsClientProps {
-  initialItems: NotificationItem[];
-}
-
-export default function NotificationsClient({ initialItems: _initialItems }: NotificationsClientProps) {
+export default function NotificationsClient() {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<"all" | "unread">("all");

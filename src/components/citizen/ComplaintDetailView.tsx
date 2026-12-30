@@ -5,7 +5,6 @@ import { ArrowLeft, Calendar, Layers, MapPin, Paperclip, ShieldCheck } from "luc
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import StatusTimeline from "@/components/ui/StatusTimeline";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import Button from "@/components/ui/Button";
 import LocationPreviewMap from "./LocationPreviewMap";
 import { formatDate } from "@/lib/format";
@@ -30,8 +29,6 @@ export default function ComplaintDetailView({ complaint }: ComplaintDetailViewPr
           {t("complaints.trackAnother")}
         </Button>
       </div>
-
-      <MockDataBanner compact messageKey="common.bannerDetail" />
 
       <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">

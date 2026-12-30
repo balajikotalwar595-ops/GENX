@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import WelcomeSection from "./WelcomeSection";
 import StatsGrid from "./StatsGrid";
 import RecentComplaints from "./RecentComplaints";
@@ -8,8 +9,6 @@ import QuickActions from "./QuickActions";
 import {
   COMPLAINTS_UPDATED_EVENT,
   fetchComplaintsFromApi,
-  loadDeletedSampleIds,
-  mergeDbAndSampleComplaints,
 } from "@/lib/complaintStore";
 import {
   getUnreadNotificationsCount,
@@ -18,25 +17,23 @@ import {
 import type { ComplaintDetail, QuickAction, StatItem } from "@/types/dashboard";
 
 interface CitizenDashboardClientProps {
-  sampleComplaints: ComplaintDetail[];
   quickActions: QuickAction[];
 }
 
 export default function CitizenDashboardClient({
-  sampleComplaints,
   quickActions,
 }: CitizenDashboardClientProps) {
+  const { user, loading: authLoading } = useAuth();
   const [submittedComplaints, setSubmittedComplaints] = useState<ComplaintDetail[]>([]);
-  const [deletedSampleIds, setDeletedSampleIds] = useState<string[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState<number>(0);
 
   useEffect(() => {
+    if (authLoading) return;
     let active = true;
     const syncComplaints = async (): Promise<void> => {
-      const dbRows = await fetchComplaintsFromApi();
+      const dbRows = await fetchComplaintsFromApi(user?.email ?? undefined);
       if (!active) return;
       setSubmittedComplaints(dbRows);
-      setDeletedSampleIds(loadDeletedSampleIds());
     };
     const syncNotifications = (): void => {
       setUnreadNotifications(getUnreadNotificationsCount());
@@ -56,24 +53,19 @@ export default function CitizenDashboardClient({
       window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, syncNotifications);
       window.removeEventListener("storage", syncAll);
     };
-  }, []);
+  }, [authLoading, user?.email]);
 
   const submittedIdSet = useMemo(
     () => new Set(submittedComplaints.map((c) => c.id)),
     [submittedComplaints],
   );
 
-  const visibleComplaints = useMemo(
-    () => mergeDbAndSampleComplaints(submittedComplaints, sampleComplaints, deletedSampleIds),
-    [submittedComplaints, sampleComplaints, deletedSampleIds],
-  );
-
   const { stats, rejectedCount } = useMemo(() => {
-    const total = visibleComplaints.length;
-    const pending = visibleComplaints.filter((c) => c.status === "Pending").length;
-    const inProgress = visibleComplaints.filter((c) => c.status === "In Progress").length;
-    const resolved = visibleComplaints.filter((c) => c.status === "Resolved").length;
-    const rejected = visibleComplaints.filter((c) => c.status === "Rejected").length;
+    const total = submittedComplaints.length;
+    const pending = submittedComplaints.filter((c) => c.status === "Pending").length;
+    const inProgress = submittedComplaints.filter((c) => c.status === "In Progress").length;
+    const resolved = submittedComplaints.filter((c) => c.status === "Resolved").length;
+    const rejected = submittedComplaints.filter((c) => c.status === "Rejected").length;
 
     const computed: StatItem[] = [
       { key: "total", label: "Total Complaints", value: total, helper: "", tone: "brand" },
@@ -82,9 +74,9 @@ export default function CitizenDashboardClient({
       { key: "resolved", label: "Resolved", value: resolved, helper: "", tone: "emerald" },
     ];
     return { stats: computed, rejectedCount: rejected };
-  }, [visibleComplaints]);
+  }, [submittedComplaints]);
 
-  const recentList = useMemo(() => visibleComplaints.slice(0, 6), [visibleComplaints]);
+  const recentList = useMemo(() => submittedComplaints.slice(0, 6), [submittedComplaints]);
   const latestSubmittedId = submittedComplaints[0]?.id;
 
   return (

@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import TrackComplaintClient from "@/components/citizen/TrackComplaintClient";
-import { complaintDetails } from "@/data/dashboard";
 
 export const metadata: Metadata = {
   title: "Track Complaint",
@@ -19,9 +17,7 @@ export default function TrackComplaintPage() {
           descriptionKey="track.description"
         />
 
-        <MockDataBanner compact messageKey="common.bannerTrack" />
-
-        <TrackComplaintClient complaints={complaintDetails} />
+        <TrackComplaintClient />
       </div>
     </DashboardShell>
   );

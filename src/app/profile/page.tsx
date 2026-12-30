@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import PersonalInfoSection from "@/components/citizen/PersonalInfoSection";
 
 export const metadata: Metadata = {
@@ -17,8 +16,6 @@ export default function ProfilePage() {
           titleKey="profile.title"
           descriptionKey="profile.description"
         />
-
-        <MockDataBanner compact messageKey="common.bannerProfile" />
 
         <PersonalInfoSection />
       </div>

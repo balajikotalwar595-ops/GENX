@@ -87,6 +87,7 @@ export default function LoginPage() {
   const router = useRouter();
   const { user, loading: authLoading, logout } = useAuth();
   const [role, setRole] = useState<UserRole>("citizen");
+  const [nextPath, setNextPath] = useState<string | null>(null);
   const [mode, setMode] = useState<AuthMode>("login");
   const [name, setName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
@@ -98,11 +99,15 @@ export default function LoginPage() {
 
   const isSignup = mode === "signup";
   const busy = submitting || googleLoading;
-  const targetRoute = role === "officer" ? "/officer" : "/";
+  const targetRoute = role === "officer" ? "/officer" : (nextPath || "/");
 
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
+      const rawNext = params.get("next");
+      if (rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+        setNextPath(rawNext);
+      }
       const from = params.get("from");
       if (from === "officer" || from === "citizen") {
         setRole(from);
@@ -473,6 +478,14 @@ export default function LoginPage() {
                   {isSignup ? "Create Account" : "Sign In"}
                 </button>
               </form>
+
+              <p className="mt-5 text-center text-xs text-fg-muted">
+                By continuing, you agree to NEXTCIV&apos;s{" "}
+                <Link href="/privacy" className="font-medium text-accent-text hover:underline">
+                  Privacy &amp; Policy
+                </Link>
+                .
+              </p>
             </>
           )}
         </div>

@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import NotificationsClient from "@/components/citizen/NotificationsClient";
-import { initialNotifications } from "@/data/dashboard";
 
 export const metadata: Metadata = {
   title: "Notifications",
@@ -19,9 +17,7 @@ export default function NotificationsPage() {
           descriptionKey="notifications.description"
         />
 
-        <MockDataBanner compact messageKey="common.bannerNotifications" />
-
-        <NotificationsClient initialItems={initialNotifications} />
+        <NotificationsClient />
       </div>
     </DashboardShell>
   );

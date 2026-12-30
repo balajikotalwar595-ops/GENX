@@ -3,11 +3,9 @@ import type { Metadata } from "next";
 import { Plus } from "lucide-react";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import { PageLoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import ComplaintsExplorer from "@/components/citizen/ComplaintsExplorer";
 import LocalizedLinkButton from "@/components/ui/LocalizedLinkButton";
-import { complaintDetails } from "@/data/dashboard";
 
 export const metadata: Metadata = {
   title: "My Complaints",
@@ -30,10 +28,8 @@ export default function MyComplaintsPage() {
           }
         />
 
-        <MockDataBanner compact messageKey="common.bannerClientFilter" />
-
         <Suspense fallback={<PageLoadingSkeleton />}>
-          <ComplaintsExplorer complaints={complaintDetails} />
+          <ComplaintsExplorer />
         </Suspense>
       </div>
     </DashboardShell>

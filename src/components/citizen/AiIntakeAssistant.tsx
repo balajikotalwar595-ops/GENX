@@ -466,6 +466,10 @@ export default function AiIntakeAssistant({
 
   const handleDirectAiSubmit = async (): Promise<void> => {
     setAiSubmitError(null);
+    if (!user?.uid || !user?.email) {
+      setAiSubmitError("Login required. Please sign in to submit a complaint.");
+      return;
+    }
     const userMessagesText = messages
       .filter((m) => m.role === "user" && !m.hiddenFromUi)
       .map((m) => m.content.trim())

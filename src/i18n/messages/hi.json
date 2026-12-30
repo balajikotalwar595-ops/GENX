@@ -59,6 +59,7 @@
     "profile": "प्रोफ़ाइल",
     "account": "खाता",
     "settings": "सेटिंग्स",
+    "privacy": "गोपनीयता एवं नीति",
     "officerDashboard": "अधिकारी डैशबोर्ड",
     "overview": "सारांश",
     "assignedGrievances": "शिकायतें",
@@ -83,6 +84,7 @@
     "notifications": "सूचनाएँ",
     "profile": "प्रोफ़ाइल",
     "settings": "सेटिंग्स",
+    "privacy": "गोपनीयता एवं नीति",
     "officerDashboard": "अधिकारी डैशबोर्ड",
     "officerGrievances": "शिकायतें",
     "officerCase": "मामला {id}",
@@ -97,6 +99,11 @@
     "officerHistory": "समाधान इतिहास",
     "officerReports": "रिपोर्ट एवं विश्लेषण",
     "officerSettings": "अधिकारी सेटिंग्स"
+  },
+  "privacy": {
+    "eyebrow": "विश्वास एवं शासन",
+    "title": "गोपनीयता एवं नीति",
+    "description": "NEXTCIV नागरिकों की पहचान की रक्षा कैसे करता है, AI से पहले PII को कैसे सुरक्षित रखता है और मानवीय समीक्षा सुनिश्चित करता है।"
   },
   "status": {
     "pending": "लंबित",

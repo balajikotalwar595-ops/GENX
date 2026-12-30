@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileEdit, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { FileEdit, LoaderCircle, Lock, LogIn, Sparkles } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import AiIntakeAssistant from "./AiIntakeAssistant";
 import SubmitComplaintForm, { type SelectedEvidenceFile } from "./SubmitComplaintForm";
@@ -80,7 +81,7 @@ function isSameValue(field: IntakeFieldKey, current: IntakeDraft, incoming: stri
 
 export default function ComplaintIntakeShell() {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [mode, setMode] = useState<IntakeMode>("ai");
   const [shared, setShared] = useState<SharedDraftState>(createInitialSharedState);
   const [geoCoords, setGeoCoords] = useState<GeoCoordinates | null>(null);
@@ -128,9 +129,14 @@ export default function ComplaintIntakeShell() {
 
   // Load saved AI chat history from PostgreSQL on mount / auth change.
   const refreshSessions = useCallback(async () => {
+    if (!user?.email) {
+      setArchivedSessions([]);
+      setLoadingHistory(false);
+      return;
+    }
     setLoadingHistory(true);
     try {
-      const qs = user?.email ? `?email=${encodeURIComponent(user.email)}` : "";
+      const qs = `?email=${encodeURIComponent(user.email)}`;
       const res = await fetch(`/api/intake/sessions${qs}`, { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as { sessions?: LocalArchivedChat[] };
@@ -451,6 +457,47 @@ export default function ComplaintIntakeShell() {
     },
     [activeSessionId, resetConversationOnly],
   );
+
+  if (authLoading) {
+    return (
+      <section className="flex min-h-[340px] flex-col items-center justify-center gap-3 rounded-2xl border border-border-subtle bg-surface p-8 text-center shadow-card">
+        <LoaderCircle className="h-7 w-7 animate-spin text-brand-600" aria-hidden="true" />
+        <p className="text-sm font-medium text-fg-secondary">Checking login session...</p>
+      </section>
+    );
+  }
+
+  if (!user) {
+    return (
+      <section className="mx-auto flex min-h-[360px] max-w-xl flex-col items-center justify-center rounded-2xl border border-border-subtle bg-surface p-8 text-center shadow-card sm:p-10">
+        <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-accent-ring bg-accent-soft text-accent-text">
+          <Lock className="h-6 w-6" aria-hidden="true" />
+        </span>
+        <h2 className="mt-4 text-xl font-bold tracking-tight text-fg sm:text-2xl">
+          Login Required to Submit a Complaint
+        </h2>
+        <p className="mt-2 max-w-md text-sm leading-relaxed text-fg-secondary">
+          Please sign in with your NEXTCIV account to file a civic grievance, save your ticket ID,
+          and track live status updates.
+        </p>
+        <div className="mt-6 flex w-full flex-col justify-center gap-2.5 sm:w-auto sm:flex-row">
+          <Link
+            href="/login?from=citizen&next=/complaints/new"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-600 px-6 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-700"
+          >
+            <LogIn className="h-4 w-4" aria-hidden="true" />
+            Login / Sign Up
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex h-11 items-center justify-center rounded-xl border border-border-subtle bg-surface-elevated px-5 text-sm font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg"
+          >
+            Back to Dashboard
+          </Link>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-5">
