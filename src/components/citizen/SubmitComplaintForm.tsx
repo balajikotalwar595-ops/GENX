@@ -43,6 +43,7 @@ export interface SelectedEvidenceFile {
   name: string;
   type: string;
   size: number;
+  previewUrl?: string;
 }
 
 interface FormErrors {

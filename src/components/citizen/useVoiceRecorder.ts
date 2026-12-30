@@ -16,6 +16,9 @@ export type VoiceErrorCode =
   | "rate_limited"
   | "stt_unavailable";
 
+const WAVEFORM_BARS = 24;
+const IDLE_LEVELS = Array.from({ length: WAVEFORM_BARS }, () => 0.14);
+
 function pickRecorderMimeType(): string {
   if (typeof MediaRecorder === "undefined") return "";
   const candidates = [
@@ -47,10 +50,13 @@ function isLocalOrSecureContext(): boolean {
 export function useVoiceRecorder(onTranscript: (text: string) => void) {
   const [status, setStatus] = useState<VoiceRecorderStatus>("idle");
   const [secondsElapsed, setSecondsElapsed] = useState<number>(0);
+  const [levels, setLevels] = useState<number[]>(IDLE_LEVELS);
   const [errorCode, setErrorCode] = useState<VoiceErrorCode | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<number>(0);
@@ -60,6 +66,14 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
   onTranscriptRef.current = onTranscript;
 
   const cleanupTracks = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -69,6 +83,7 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
       streamRef.current = null;
     }
     recorderRef.current = null;
+    setLevels(IDLE_LEVELS);
   }, []);
 
   useEffect(() => {
@@ -96,6 +111,43 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
       }
     }
   }, [cleanupTracks]);
+
+  const startWaveform = useCallback((stream: MediaStream) => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
+      let lastUpdate = 0;
+
+      const tick = (now: number) => {
+        if (now - lastUpdate > 65) {
+          lastUpdate = now;
+          analyser.getByteFrequencyData(freqData);
+          const next = Array.from({ length: WAVEFORM_BARS }, (_, i) => {
+            const bin = freqData[i % freqData.length] ?? 0;
+            return Math.max(0.14, Math.min(1, bin / 220));
+          });
+          setLevels(next);
+        }
+        rafRef.current = requestAnimationFrame(tick);
+      };
+
+      rafRef.current = requestAnimationFrame(tick);
+    } catch {
+      // Waveform is purely visual; recording continues even if AudioContext fails.
+    }
+  }, []);
 
   const startRecording = useCallback(
     async (locale: Locale) => {
@@ -145,6 +197,7 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
       startedAtRef.current = Date.now();
       setSecondsElapsed(0);
       setStatus("recording");
+      startWaveform(stream);
 
       recorder.ondataavailable = (event: BlobEvent) => {
         if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
@@ -181,6 +234,7 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
           const ext = extensionForMime(actualMime);
           form.append("file", blob, `voice-intake${ext}`);
           form.append("language", locale);
+          form.append("task", "transcribe");
           form.append("durationSec", durationSec.toFixed(1));
 
           const response = await fetch("/api/intake/stt", {
@@ -227,7 +281,7 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
         }
       }, 250);
     },
-    [cleanupTracks, status, stopRecording],
+    [cleanupTracks, startWaveform, status, stopRecording],
   );
 
   const cancelRecording = useCallback(() => {
@@ -252,6 +306,7 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
   return {
     status,
     secondsElapsed,
+    levels,
     errorCode,
     startRecording,
     stopRecording,

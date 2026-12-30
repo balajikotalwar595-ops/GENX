@@ -32,6 +32,11 @@ MODEL_NAME = os.getenv("WHISPER_MODEL", "small").strip() or "small"
 MAX_AUDIO_BYTES = int(os.getenv("STT_MAX_AUDIO_BYTES", str(5 * 1024 * 1024)))  # 5 MB
 MAX_AUDIO_SECONDS = float(os.getenv("STT_MAX_AUDIO_SECONDS", "65"))  # slight grace above 60s UI cap
 ALLOWED_LANGUAGES = {"en", "hi", "mr"}
+# Devanagari script anchors ensure Hindi and Marathi transcriptions stay in Devanagari.
+LANGUAGE_INITIAL_PROMPTS = {
+    "hi": "यह एक हिंदी नागरिक शिकायत है। कृपया देवनागरी लिपि में लिखें।",
+    "mr": "ही एक मराठी नागरी तक्रार आहे. कृपया देवनागरी लिपीत लिहा.",
+}
 ALLOWED_EXTENSIONS = {".webm", ".wav", ".mp3", ".mpeg", ".mp4", ".m4a", ".ogg", ".oga", ".flac"}
 CONTENT_TYPE_TO_EXT = {
     "audio/webm": ".webm",
@@ -129,9 +134,11 @@ async def transcribe_audio(
     file: UploadFile = File(...),
     model: Optional[str] = Form(default=None),
     language: Optional[str] = Form(default=None),
+    task: Optional[str] = Form(default="transcribe"),
     response_format: Optional[str] = Form(default="json"),
 ):
     del model  # Single configured CPU model loaded from WHISPER_MODEL env var.
+    del task  # Always force task="transcribe"; never translate to English.
 
     raw_lang = (language or "").strip().lower()
     if raw_lang and raw_lang not in ALLOWED_LANGUAGES:
@@ -184,9 +191,12 @@ async def transcribe_audio(
                 detail="Audio clip exceeds the maximum allowed length (60 seconds).",
             )
 
+        initial_prompt = LANGUAGE_INITIAL_PROMPTS.get(raw_lang)
         segments, info = _model.transcribe(
             audio,
+            task="transcribe",
             language=raw_lang or None,
+            initial_prompt=initial_prompt,
             beam_size=1,
             vad_filter=True,
         )

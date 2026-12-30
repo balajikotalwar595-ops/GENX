@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -9,12 +9,13 @@ import {
   CheckCircle2,
   Edit3,
   FileEdit,
+  FileText,
   LoaderCircle,
   Lock,
   MapPin,
   Mic,
-  Paperclip,
   PhoneCall,
+  Plus,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -25,6 +26,9 @@ import {
 } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
+import type { GeoCoordinates } from "@/components/ui/CurrentLocationInput";
+import type { SelectedEvidenceFile } from "./SubmitComplaintForm";
+import AiMessageActions from "./AiMessageActions";
 import { useIntakeTts } from "./useIntakeTts";
 import { useVoiceRecorder, type VoiceErrorCode } from "./useVoiceRecorder";
 import {
@@ -34,8 +38,9 @@ import {
   detectEmergencyKindsFromText,
 } from "@/backend/config/temporaryIntakePolicy";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
+import type { Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/provider";
-import { cn } from "@/lib/format";
+import { cn, formatFileSize } from "@/lib/format";
 import type { ComplaintCategory, ComplaintPriority } from "@/types/dashboard";
 import type {
   IntakeChatMessage,
@@ -43,6 +48,8 @@ import type {
   IntakeFieldKey,
   IntakeStep,
   IntakeStreamEvent,
+  IntakeTurnSnapshot,
+  LocationToolState,
   ManualFieldsMap,
   PartialIntakeDraft,
   PendingSuggestionsMap,
@@ -50,11 +57,28 @@ import type {
 } from "@/types/intake";
 
 const STEPS: readonly IntakeStep[] = ["issue", "duration", "location", "impact", "review"] as const;
+const MAX_UPLOAD_FILES = 4;
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const ALLOWED_UPLOAD_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+
+const DETECTED_LOCATION_PLACEHOLDER: Record<Locale, string> = {
+  en: "Detected current area (please confirm street or landmark)",
+  hi: "वर्तमान क्षेत्र मिला (कृपया सड़क या लैंडमार्क लिखें)",
+  mr: "सध्याचे ठिकाण सापडले (कृपया रस्ता किंवा खूण लिहा)",
+};
+
+const COMPOSER_LOCALE_OPTIONS: ReadonlyArray<{ code: Locale; label: string }> = [
+  { code: "en", label: "EN" },
+  { code: "hi", label: "हिंदी" },
+  { code: "mr", label: "मराठी" },
+];
 
 interface AiIntakeAssistantProps {
   draft: IntakeDraft;
   manualFields: ManualFieldsMap;
   pendingSuggestions: PendingSuggestionsMap;
+  geoCoords: GeoCoordinates | null;
+  files: SelectedEvidenceFile[];
   messages: IntakeChatMessage[];
   activeStep: IntakeStep;
   skippedSteps: Array<"duration" | "impact">;
@@ -74,6 +98,9 @@ interface AiIntakeAssistantProps {
     confidence: number,
   ) => void;
   onManualFieldChange: <K extends IntakeFieldKey>(field: K, value: IntakeDraft[K]) => void;
+  onGeoCoordsChange: (coords: GeoCoordinates | null) => void;
+  onFilesChange: (files: SelectedEvidenceFile[]) => void;
+  onRestoreSnapshot: (snapshot: IntakeTurnSnapshot) => void;
   onAcceptSuggestion: (field: IntakeFieldKey) => void;
   onDismissSuggestion: (field: IntakeFieldKey) => void;
   onSwitchToManual: () => void;
@@ -98,6 +125,12 @@ function sanitizeDraftForRequest(draft: IntakeDraft): PartialIntakeDraft {
   if (draft.duration.trim()) out.duration = draft.duration.trim();
   if (draft.impact.trim()) out.impact = draft.impact.trim();
   return out;
+}
+
+function formatTimer(totalSec: number): string {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 const STEP_LABEL_KEY: Record<IntakeStep, string> = {
@@ -139,6 +172,8 @@ export default function AiIntakeAssistant({
   draft,
   manualFields,
   pendingSuggestions,
+  geoCoords,
+  files,
   messages,
   activeStep,
   skippedSteps,
@@ -154,27 +189,45 @@ export default function AiIntakeAssistant({
   onPolicyChange,
   onApplyAiDraft,
   onManualFieldChange,
+  onGeoCoordsChange,
+  onFilesChange,
+  onRestoreSnapshot,
   onAcceptSuggestion,
   onDismissSuggestion,
   onSwitchToManual,
   onStartOver,
   archivedCount,
 }: AiIntakeAssistantProps) {
-  const { locale, t, tCategory, tPriority } = useI18n();
+  const { locale: siteLocale, t, tCategory, tPriority } = useI18n();
+  const [chatLocale, setChatLocale] = useState<Locale>(siteLocale);
+  const [localeOverridden, setLocaleOverridden] = useState<boolean>(false);
+
   const [input, setInput] = useState<string>("");
   const [streaming, setStreaming] = useState<boolean>(false);
   const [streamingText, setStreamingText] = useState<string>("");
   const [stoppedNotice, setStoppedNotice] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<IntakeFieldKey | null>(null);
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [startOverConfirmOpen, setStartOverConfirmOpen] = useState<boolean>(false);
   const [transcriptNotice, setTranscriptNotice] = useState<boolean>(false);
+
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef<boolean>(false);
   const composingRef = useRef<boolean>(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const endOfChatRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<IntakeChatMessage[]>(messages);
+  messagesRef.current = messages;
+
+  // Keep composer language synced to site language until the user selects one inside the composer.
+  useEffect(() => {
+    if (!localeOverridden) {
+      setChatLocale(siteLocale);
+    }
+  }, [siteLocale, localeOverridden]);
 
   const tts = useIntakeTts();
   const recorder = useVoiceRecorder((transcript) => {
@@ -194,7 +247,7 @@ export default function AiIntakeAssistant({
   // Auto-grow composer textarea up to 5 lines without showing a resize handle.
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || recorder.status === "recording") return;
     el.style.height = "auto";
     const styles = window.getComputedStyle(el);
     const lineHeight = Number.parseFloat(styles.lineHeight) || 22;
@@ -204,15 +257,65 @@ export default function AiIntakeAssistant({
     const nextHeight = Math.min(el.scrollHeight, maxHeight);
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
-  }, [input]);
+  }, [input, recorder.status]);
 
   useEffect(() => {
     endOfChatRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages.length, streamingText]);
 
-  const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const activeStepIndex = STEPS.indexOf(draftReady ? "review" : activeStep);
   const hasUserMessages = messages.some((m) => m.role === "user");
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id ?? null;
+
+  const updateAssistantMessage = (id: string, patch: Partial<IntakeChatMessage>) => {
+    const next = messagesRef.current.map((m) => (m.id === id ? { ...m, ...patch } : m));
+    messagesRef.current = next;
+    onMessagesChange(next);
+  };
+
+  const handleRequestLocationTool = (assistantMsgId: string, snapshotDraft: IntakeDraft, snapshotManual: ManualFieldsMap) => {
+    if (geoCoords || snapshotDraft.location.trim()) return;
+
+    const isLocalOrSecure =
+      typeof window !== "undefined" &&
+      (window.isSecureContext ||
+        window.location.hostname === "localhost" ||
+        window.location.hostname === "127.0.0.1" ||
+        window.location.hostname === "[::1]");
+
+    if (!isLocalOrSecure || typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      updateAssistantMessage(assistantMsgId, { locationToolState: "unavailable" });
+      return;
+    }
+
+    updateAssistantMessage(assistantMsgId, { locationToolState: "requesting" });
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        // Store exact coordinates strictly in client-side state (NEVER sent to LLM).
+        onGeoCoordsChange({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracyMeters: Number.isFinite(position.coords.accuracy)
+            ? Math.round(position.coords.accuracy)
+            : undefined,
+        });
+        // Fill location label cleanly only if not manually typed yet.
+        if (!snapshotManual.location && !snapshotDraft.location.trim()) {
+          onManualFieldChange("location", DETECTED_LOCATION_PLACEHOLDER[chatLocale]);
+        }
+        updateAssistantMessage(assistantMsgId, { locationToolState: "granted" });
+      },
+      () => {
+        updateAssistantMessage(assistantMsgId, { locationToolState: "denied" });
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      },
+    );
+  };
 
   const applyOfflineEmergencyCheck = (text: string): PolicyAssessment | null => {
     const kinds = detectEmergencyKindsFromText(text);
@@ -220,7 +323,7 @@ export default function AiIntakeAssistant({
     const emergencyPolicy: PolicyAssessment = {
       emergency: true,
       emergencyCategories: kinds,
-      emergencyMessage: EMERGENCY_COPY[locale],
+      emergencyMessage: EMERGENCY_COPY[chatLocale],
       needsHumanReview: true,
       reviewReasons: kinds.map((k) => `emergency_${k}` as PolicyAssessment["reviewReasons"][number]),
       minimumPriority: "Critical",
@@ -230,10 +333,26 @@ export default function AiIntakeAssistant({
     return emergencyPolicy;
   };
 
-  const sendTurn = async (textToSend: string, baseMessages: IntakeChatMessage[], baseQuestionCount: number) => {
-    const trimmed = textToSend.trim();
-    // Synchronous ref guard prevents double sends on rapid Enter or quick-reply clicks.
-    if (!trimmed || inFlightRef.current || streaming) return;
+  const captureSnapshot = (): IntakeTurnSnapshot => ({
+    draft: { ...draft },
+    manualFields: { ...manualFields },
+    pendingSuggestions: { ...pendingSuggestions },
+    activeStep,
+    skippedSteps: [...skippedSteps],
+    questionCount,
+    draftReady,
+    policy,
+    confidence,
+  });
+
+  const executeChatTurn = async (params: {
+    conversation: IntakeChatMessage[];
+    snapshotBefore: IntakeTurnSnapshot;
+    triggerTextForSafety: string;
+    clearInput: boolean;
+  }) => {
+    const { conversation, snapshotBefore, triggerTextForSafety, clearInput } = params;
+    if (inFlightRef.current || streaming) return;
     inFlightRef.current = true;
 
     setErrorMsg(null);
@@ -241,19 +360,14 @@ export default function AiIntakeAssistant({
     setTranscriptNotice(false);
     recorder.clearError();
     tts.stop();
-    setInput("");
+    if (clearInput) setInput("");
 
-    // Immediate offline/client-side 112 safety net (server also enforces deterministically).
-    applyOfflineEmergencyCheck(trimmed);
+    if (triggerTextForSafety) {
+      applyOfflineEmergencyCheck(triggerTextForSafety);
+    }
 
-    const userMessage: IntakeChatMessage = {
-      id: makeMessageId(),
-      role: "user",
-      content: trimmed,
-      createdAt: new Date().toISOString(),
-    };
-    const nextConversation = [...baseMessages, userMessage];
-    onMessagesChange(nextConversation);
+    messagesRef.current = conversation;
+    onMessagesChange(conversation);
     setStreaming(true);
     setStreamingText("");
 
@@ -261,17 +375,22 @@ export default function AiIntakeAssistant({
     const controller = new AbortController();
     abortRef.current = controller;
 
+    let locationToolRequested = false;
+
     try {
       const response = await fetch("/api/intake/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          locale,
-          messages: nextConversation.map((m) => ({ role: m.role, content: m.content })),
-          currentDraft: sanitizeDraftForRequest(draft),
-          manualFields: (Object.keys(manualFields) as IntakeFieldKey[]).filter((k) => manualFields[k]),
-          questionCount: Math.min(baseQuestionCount, MAX_AI_QUESTIONS),
+          locale: chatLocale,
+          messages: conversation.map((m) => ({ role: m.role, content: m.content })),
+          currentDraft: sanitizeDraftForRequest(snapshotBefore.draft),
+          manualFields: (Object.keys(snapshotBefore.manualFields) as IntakeFieldKey[]).filter(
+            (k) => snapshotBefore.manualFields[k],
+          ),
+          questionCount: Math.min(snapshotBefore.questionCount, MAX_AI_QUESTIONS),
+          locationAlreadyShared: Boolean(geoCoords || snapshotBefore.draft.location.trim()),
         }),
       });
 
@@ -284,7 +403,7 @@ export default function AiIntakeAssistant({
           errorPayload = null;
         }
         if (errorPayload?.type === "error") {
-          onPolicyChange(errorPayload.policy ?? policy);
+          onPolicyChange(errorPayload.policy ?? snapshotBefore.policy);
           setErrorMsg(
             errorPayload.errorCode === "ai_not_configured"
               ? t("aiIntake.errNotConfigured")
@@ -326,6 +445,8 @@ export default function AiIntakeAssistant({
 
           if (event.type === "policy") {
             onPolicyChange(event.policy);
+          } else if (event.type === "tool_call" && event.toolName === "request_location") {
+            locationToolRequested = true;
           } else if (event.type === "partial") {
             const combined = [event.assistantMessage, event.nextQuestion].filter(Boolean).join("\n\n");
             if (combined) setStreamingText(combined);
@@ -340,17 +461,30 @@ export default function AiIntakeAssistant({
               quickReplies: data.quickReplies,
               step: data.activeStep,
               createdAt: new Date().toISOString(),
+              snapshotBefore,
+              feedback: null,
             };
-            onMessagesChange([...nextConversation, assistantMsg]);
+            const finalConversation = [...conversation, assistantMsg];
+            messagesRef.current = finalConversation;
+            onMessagesChange(finalConversation);
             onSkippedStepsChange(data.skippedSteps);
             onActiveStepChange(data.readyForDraft ? "review" : data.activeStep);
             onDraftReadyChange(data.readyForDraft);
             if (data.nextQuestion && !data.readyForDraft) {
-              onQuestionCountChange(Math.min(MAX_AI_QUESTIONS, baseQuestionCount + 1));
+              onQuestionCountChange(Math.min(MAX_AI_QUESTIONS, snapshotBefore.questionCount + 1));
             }
             onApplyAiDraft(data.extractedDraft, event.policy, data.confidence);
             setStreamingText("");
-            void tts.play(assistantMsg.id, assistantMsg.content, locale, { manual: false });
+
+            if (locationToolRequested || data.requestLocation) {
+              handleRequestLocationTool(
+                assistantMsg.id,
+                snapshotBefore.draft,
+                snapshotBefore.manualFields,
+              );
+            }
+
+            void tts.play(assistantMsg.id, assistantMsg.content, chatLocale, { manual: false });
           } else if (event.type === "error") {
             onPolicyChange(event.policy);
             setErrorMsg(t("aiIntake.errUnavailable"));
@@ -371,6 +505,77 @@ export default function AiIntakeAssistant({
     }
   };
 
+  const sendFreeTextTurn = (textToSend: string) => {
+    const trimmed = textToSend.trim();
+    if (!trimmed || inFlightRef.current || streaming) return;
+
+    const snapshot = captureSnapshot();
+    // Lock any previously unanswered option list when user chooses to type free text.
+    const lockedPrev = messages.map((m) =>
+      m.role === "assistant" && m.quickReplies?.length && !m.optionsLocked
+        ? { ...m, optionsLocked: true }
+        : m,
+    );
+    const userMsg: IntakeChatMessage = {
+      id: makeMessageId(),
+      role: "user",
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    void executeChatTurn({
+      conversation: [...lockedPrev, userMsg],
+      snapshotBefore: snapshot,
+      triggerTextForSafety: trimmed,
+      clearInput: true,
+    });
+  };
+
+  const handleOptionSelect = (assistantMsgId: string, optionText: string) => {
+    if (inFlightRef.current || streaming) return;
+
+    const snapshot = captureSnapshot();
+    // Mark choice inside the assistant bubble and lock that list — NO separate user bubble added!
+    const lockedConversation = messages.map((m) =>
+      m.id === assistantMsgId
+        ? { ...m, selectedOption: optionText, optionsLocked: true }
+        : m.role === "assistant" && m.quickReplies?.length && !m.optionsLocked
+          ? { ...m, optionsLocked: true }
+          : m,
+    );
+    const hiddenTurn: IntakeChatMessage = {
+      id: makeMessageId(),
+      role: "user",
+      content: optionText,
+      hiddenFromUi: true,
+      createdAt: new Date().toISOString(),
+    };
+    void executeChatTurn({
+      conversation: [...lockedConversation, hiddenTurn],
+      snapshotBefore: snapshot,
+      triggerTextForSafety: optionText,
+      clearInput: false,
+    });
+  };
+
+  const handleRegenerate = (assistantMsgId: string) => {
+    if (inFlightRef.current || streaming) return;
+    const idx = messages.findIndex((m) => m.id === assistantMsgId);
+    if (idx < 0) return;
+    const target = messages[idx];
+    if (!target.snapshotBefore) return;
+
+    // Restore pre-turn draft & question count so regenerate never asks duplicate questions or corrupts draft.
+    const snapshot = target.snapshotBefore;
+    onRestoreSnapshot(snapshot);
+    const priorConversation = messages.slice(0, idx);
+    void executeChatTurn({
+      conversation: priorConversation,
+      snapshotBefore: snapshot,
+      triggerTextForSafety: "",
+      clearInput: false,
+    });
+  };
+
   const handleStop = (): void => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -382,24 +587,32 @@ export default function AiIntakeAssistant({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    void sendTurn(input, messages, questionCount);
+    sendFreeTextTurn(input);
   };
 
   const handleBack = (): void => {
     if (streaming || messages.length === 0) return;
     setErrorMsg(null);
-    // Remove the last user turn and any trailing assistant response so citizen can edit it.
     let idx = messages.length - 1;
     while (idx >= 0 && messages[idx].role === "assistant") idx -= 1;
     if (idx < 0) return;
-    const removedUserText = messages[idx].content;
-    const kept = messages.slice(0, idx);
+    const targetUser = messages[idx];
+    const kept = messages.slice(0, idx).map((m) =>
+      m.role === "assistant" && m.id === messages[idx - 1]?.id
+        ? { ...m, optionsLocked: false, selectedOption: undefined }
+        : m,
+    );
+    const assistantAfter = messages[idx + 1];
+    if (assistantAfter?.snapshotBefore) {
+      onRestoreSnapshot(assistantAfter.snapshotBefore);
+    } else {
+      onDraftReadyChange(false);
+      const qCount = kept.filter((m) => m.role === "assistant").length;
+      onQuestionCountChange(Math.min(MAX_AI_QUESTIONS, qCount));
+    }
+    messagesRef.current = kept;
     onMessagesChange(kept);
-    onDraftReadyChange(false);
-    const assistantQuestionsRemaining = kept.filter((m) => m.role === "assistant").length;
-    onQuestionCountChange(Math.min(MAX_AI_QUESTIONS, assistantQuestionsRemaining));
-    onActiveStepChange(kept.length === 0 ? "issue" : (kept[kept.length - 1]?.step ?? "issue"));
-    setInput(removedUserText);
+    if (!targetUser.hiddenFromUi) setInput(targetUser.content);
   };
 
   const handleEditMessage = (index: number): void => {
@@ -407,21 +620,69 @@ export default function AiIntakeAssistant({
     const target = messages[index];
     if (!target || target.role !== "user") return;
     setErrorMsg(null);
+    const assistantAfter = messages[index + 1];
+    if (assistantAfter?.snapshotBefore) {
+      onRestoreSnapshot(assistantAfter.snapshotBefore);
+    } else {
+      onDraftReadyChange(false);
+    }
     const kept = messages.slice(0, index);
+    messagesRef.current = kept;
     onMessagesChange(kept);
-    onDraftReadyChange(false);
-    const assistantQuestionsRemaining = kept.filter((m) => m.role === "assistant").length;
-    onQuestionCountChange(Math.min(MAX_AI_QUESTIONS, assistantQuestionsRemaining));
-    onActiveStepChange(kept.length === 0 ? "issue" : (kept[kept.length - 1]?.step ?? "issue"));
     setInput(target.content);
   };
 
+  const handleAttachChange = (event: ChangeEvent<HTMLInputElement>): void => {
+    setFileError(null);
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (picked.length === 0) return;
+
+    const remainingSlots = MAX_UPLOAD_FILES - files.length;
+    if (remainingSlots <= 0) {
+      setFileError(t("aiIntake.fileErrMaxCount"));
+      return;
+    }
+
+    const accepted: SelectedEvidenceFile[] = [];
+    for (const file of picked.slice(0, remainingSlots)) {
+      if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
+        setFileError(t("aiIntake.fileErrType"));
+        continue;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setFileError(t("aiIntake.fileErrSize"));
+        continue;
+      }
+      accepted.push({
+        id: `${file.name}-${file.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+      });
+    }
+    if (picked.length > remainingSlots) {
+      setFileError(t("aiIntake.fileErrMaxCount"));
+    }
+    if (accepted.length > 0) {
+      onFilesChange([...files, ...accepted].slice(0, MAX_UPLOAD_FILES));
+    }
+  };
+
+  const removeAttachedFile = (id: string) => {
+    onFilesChange(files.filter((f) => f.id !== id));
+    setFileError(null);
+  };
+
   const uniqueReasons = policy
-    ? Array.from(new Set(policy.reviewReasons.map((r) => REASON_LABEL_KEY[r] ?? "aiIntake.reasonSensitive")))
+    ? Array.from(
+        new Set(policy.reviewReasons.map((r) => REASON_LABEL_KEY[r] ?? "aiIntake.reasonSensitive")),
+      )
     : [];
 
-  const pendingKeys = (Object.keys(pendingSuggestions) as IntakeFieldKey[]).filter(
-    (k) => Boolean(pendingSuggestions[k]),
+  const pendingKeys = (Object.keys(pendingSuggestions) as IntakeFieldKey[]).filter((k) =>
+    Boolean(pendingSuggestions[k]),
   );
 
   const starterChips = [
@@ -532,9 +793,34 @@ export default function AiIntakeAssistant({
     );
   };
 
+  const renderLocationStatus = (state?: LocationToolState) => {
+    if (!state) return null;
+    if (state === "requesting") {
+      return (
+        <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-info-soft px-2.5 py-1.5 text-[11px] font-medium text-info-text">
+          <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          {t("aiIntake.locToolRequesting")}
+        </p>
+      );
+    }
+    if (state === "granted") {
+      return (
+        <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-accent-soft px-2.5 py-1.5 text-[11px] font-medium text-accent-text">
+          <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {t("aiIntake.locToolGranted")}
+        </p>
+      );
+    }
+    return (
+      <p className="mt-2 inline-flex items-start gap-1.5 rounded-lg bg-warning-soft px-2.5 py-1.5 text-[11px] font-medium text-warning-text">
+        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        {t("aiIntake.locToolDenied")}
+      </p>
+    );
+  };
+
   return (
     <div className="space-y-5">
-      {/* Emergency 112 alert banner — deterministic server + offline fallback */}
       {policy?.emergency && policy.emergencyMessage && (
         <div
           role="alert"
@@ -700,46 +986,25 @@ export default function AiIntakeAssistant({
           <div className="min-h-65 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
             {messages.length === 0 && !streaming && (
               <div className="space-y-4">
-                <div className="max-w-[90%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
-                  <p className="font-medium text-fg">{t("aiIntake.greeting")}</p>
-                  <p className="mt-1 text-xs text-fg-secondary">{t("aiIntake.greetingHint")}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void tts.play(
-                          "greeting",
-                          `${t("aiIntake.greeting")} ${t("aiIntake.greetingHint")}`,
-                          locale,
-                          { manual: true },
-                        )
-                      }
-                      aria-label={
-                        tts.playingId === "greeting" || tts.loadingId === "greeting"
-                          ? t("aiIntake.ttsStopAria")
-                          : t("aiIntake.ttsPlayAria")
-                      }
-                      className="inline-flex h-7 items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 text-[11px] font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg"
-                    >
-                      {tts.loadingId === "greeting" ? (
-                        <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />
-                      ) : tts.playingId === "greeting" ? (
-                        <Square className="h-2.5 w-2.5 fill-current text-danger-solid" aria-hidden="true" />
-                      ) : (
-                        <Volume2 className="h-3 w-3 text-accent-text" aria-hidden="true" />
-                      )}
-                      <span>
-                        {tts.playingId === "greeting" || tts.loadingId === "greeting"
-                          ? t("aiIntake.ttsStopAria")
-                          : t("aiIntake.ttsPlayAria")}
-                      </span>
-                    </button>
-                    {tts.playingId === "greeting" && tts.usedFallback && (
-                      <span className="text-[10px] text-fg-muted">
-                        {t("aiIntake.ttsBrowserFallback")}
-                      </span>
-                    )}
+                <div>
+                  <div className="max-w-[92%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
+                    <p className="font-medium text-fg">{t("aiIntake.greeting")}</p>
+                    <p className="mt-1 text-xs text-fg-secondary">{t("aiIntake.greetingHint")}</p>
                   </div>
+                  <AiMessageActions
+                    text={`${t("aiIntake.greeting")} ${t("aiIntake.greetingHint")}`}
+                    isPlaying={tts.playingId === "greeting"}
+                    isLoadingAudio={tts.loadingId === "greeting"}
+                    usedFallback={tts.usedFallback}
+                    onPlayToggle={() =>
+                      void tts.play(
+                        "greeting",
+                        `${t("aiIntake.greeting")} ${t("aiIntake.greetingHint")}`,
+                        chatLocale,
+                        { manual: true },
+                      )
+                    }
+                  />
                 </div>
 
                 <div>
@@ -751,7 +1016,7 @@ export default function AiIntakeAssistant({
                       <button
                         key={chip}
                         type="button"
-                        onClick={() => void sendTurn(chip, messages, questionCount)}
+                        onClick={() => sendFreeTextTurn(chip)}
                         className="min-h-10 rounded-full border border-border-strong bg-surface px-4 py-2 text-left text-xs font-medium text-fg transition-colors hover:border-brand-500 hover:bg-accent-soft hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                       >
                         {chip}
@@ -762,89 +1027,103 @@ export default function AiIntakeAssistant({
               </div>
             )}
 
-            {messages.map((msg, idx) => (
-              <div
-                key={msg.id}
-                className={cn("flex", msg.role === "user" ? "justify-end" : "justify-start")}
-              >
-                <div
-                  className={cn(
-                    "max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[82%]",
-                    msg.role === "user"
-                      ? "rounded-tr-sm bg-brand-600 text-white"
-                      : "rounded-tl-sm border border-border-subtle bg-surface-elevated text-fg",
-                  )}
-                >
-                  <p className="whitespace-pre-line">{msg.content}</p>
-                  {msg.role === "assistant" && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void tts.play(msg.id, msg.content, locale, { manual: true })}
-                        aria-label={
-                          tts.playingId === msg.id || tts.loadingId === msg.id
-                            ? t("aiIntake.ttsStopAria")
-                            : t("aiIntake.ttsPlayAria")
-                        }
-                        className="inline-flex h-7 items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 text-[11px] font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg"
-                      >
-                        {tts.loadingId === msg.id ? (
-                          <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />
-                        ) : tts.playingId === msg.id ? (
-                          <Square className="h-2.5 w-2.5 fill-current text-danger-solid" aria-hidden="true" />
-                        ) : (
-                          <Volume2 className="h-3 w-3 text-accent-text" aria-hidden="true" />
-                        )}
-                        <span>
-                          {tts.playingId === msg.id || tts.loadingId === msg.id
-                            ? t("aiIntake.ttsStopAria")
-                            : t("aiIntake.ttsPlayAria")}
-                        </span>
-                      </button>
-                      {tts.playingId === msg.id && tts.usedFallback && (
-                        <span className="text-[10px] text-fg-muted">
-                          {t("aiIntake.ttsBrowserFallback")}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {msg.role === "user" && (
-                    <div className="mt-1.5 flex justify-end">
-                      <button
-                        type="button"
-                        disabled={streaming}
-                        onClick={() => handleEditMessage(idx)}
-                        className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 disabled:opacity-50"
-                      >
-                        <Edit3 className="h-3 w-3" aria-hidden="true" />
-                        {t("aiIntake.editBtn")}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
+            {messages.map((msg, idx) => {
+              if (msg.hiddenFromUi) return null;
 
-            {/* Quick replies (max 4 round pills) for latest assistant question */}
-            {!streaming &&
-              !draftReady &&
-              latestAssistant?.quickReplies &&
-              latestAssistant.quickReplies.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-1" role="group" aria-label={t("aiIntake.quickRepliesAria")}>
-                  {latestAssistant.quickReplies.slice(0, 4).map((reply) => (
-                    <button
-                      key={reply}
-                      type="button"
-                      onClick={() => void sendTurn(reply, messages, questionCount)}
-                      className="min-h-10 rounded-full border border-accent-ring bg-accent-soft px-4 py-2 text-xs font-semibold text-accent-text transition-colors hover:bg-brand-600 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
-                    >
-                      {reply}
-                    </button>
-                  ))}
-                </div>
-              )}
+              if (msg.role === "user") {
+                return (
+                  <div key={msg.id} className="flex justify-end">
+                    <div className="max-w-[92%] rounded-2xl rounded-tr-sm bg-brand-600 px-4 py-3 text-sm leading-relaxed text-white sm:max-w-[82%]">
+                      <p className="whitespace-pre-line">{msg.content}</p>
+                      <div className="mt-1.5 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={streaming}
+                          onClick={() => handleEditMessage(idx)}
+                          className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 disabled:opacity-50"
+                        >
+                          <Edit3 className="h-3 w-3" aria-hidden="true" />
+                          {t("aiIntake.editBtn")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
 
-            {/* Streaming assistant response */}
+              const hasOptions = Boolean(msg.quickReplies && msg.quickReplies.length > 0);
+              const isLocked = Boolean(msg.optionsLocked || msg.selectedOption || streaming);
+              const isLatestAssistant = msg.id === lastAssistantId;
+
+              return (
+                <div key={msg.id} className="flex flex-col items-start">
+                  <div className="w-full max-w-[94%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[84%]">
+                    <p className="whitespace-pre-line">{msg.content}</p>
+
+                    {renderLocationStatus(msg.locationToolState)}
+
+                    {hasOptions && (
+                      <div
+                        role="radiogroup"
+                        aria-label={t("aiIntake.quickRepliesAria")}
+                        className="mt-3 space-y-1.5 border-t border-border-subtle pt-3"
+                      >
+                        {msg.quickReplies!.slice(0, 4).map((option) => {
+                          const selected = msg.selectedOption === option;
+                          return (
+                            <button
+                              key={option}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              disabled={isLocked}
+                              onClick={() => handleOptionSelect(msg.id, option)}
+                              className={cn(
+                                "flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors sm:text-sm",
+                                selected
+                                  ? "border-brand-600 bg-accent-soft text-accent-text"
+                                  : isLocked
+                                    ? "cursor-default border-border-subtle bg-surface/60 text-fg-muted opacity-75"
+                                    : "border-border-subtle bg-surface text-fg hover:border-brand-500 hover:bg-accent-soft/50",
+                              )}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
+                                  selected
+                                    ? "border-brand-600 bg-brand-600"
+                                    : "border-border-strong bg-surface",
+                                )}
+                              >
+                                {selected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                              </span>
+                              <span className="min-w-0 flex-1">{option}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <AiMessageActions
+                    text={msg.content}
+                    isPlaying={tts.playingId === msg.id}
+                    isLoadingAudio={tts.loadingId === msg.id}
+                    usedFallback={tts.usedFallback}
+                    feedback={msg.feedback ?? null}
+                    canRegenerate={isLatestAssistant && Boolean(msg.snapshotBefore)}
+                    disabled={streaming}
+                    onPlayToggle={() =>
+                      void tts.play(msg.id, msg.content, chatLocale, { manual: true })
+                    }
+                    onFeedback={(next) => updateAssistantMessage(msg.id, { feedback: next })}
+                    onRegenerate={() => handleRegenerate(msg.id)}
+                  />
+                </div>
+              );
+            })}
+
             {streaming && (
               <div className="flex justify-start" aria-live="polite">
                 <div className="max-w-[92%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
@@ -877,7 +1156,6 @@ export default function AiIntakeAssistant({
               </p>
             )}
 
-            {/* API error / unconfigured fallback */}
             {errorMsg && (
               <div
                 role="alert"
@@ -897,7 +1175,6 @@ export default function AiIntakeAssistant({
             <div ref={endOfChatRef} />
           </div>
 
-          {/* Pending suggestions for manually typed fields */}
           {pendingKeys.length > 0 && (
             <div className="border-t border-border-subtle bg-info-soft/50 px-4 py-3 sm:px-5">
               <p className="text-xs font-semibold text-info-text">
@@ -943,7 +1220,7 @@ export default function AiIntakeAssistant({
             </div>
           )}
 
-          {/* Unified single rounded composer box (no resize handle, no double focus border) */}
+          {/* Unified single rounded composer box */}
           <form onSubmit={handleSubmit} className="border-t border-border-subtle p-3 sm:p-4">
             {recorder.errorCode && (
               <div
@@ -962,37 +1239,72 @@ export default function AiIntakeAssistant({
               </div>
             )}
 
-            {recorder.status === "recording" && (
+            {fileError && (
               <div
-                aria-live="polite"
-                className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-danger-ring bg-danger-soft px-3 py-2 text-xs text-danger-text"
+                role="alert"
+                className="mb-2.5 flex items-start justify-between gap-2 rounded-xl border border-warning-ring bg-warning-soft px-3 py-2 text-xs text-warning-text"
               >
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-danger-solid" aria-hidden="true" />
-                  {t("aiIntake.micRecordingStatus", { seconds: recorder.secondsElapsed })}
-                </span>
+                <p>{fileError}</p>
                 <button
                   type="button"
-                  onClick={recorder.cancelRecording}
-                  className="rounded-lg border border-danger-ring bg-surface px-2 py-0.5 font-medium text-danger-text hover:opacity-90"
+                  onClick={() => setFileError(null)}
+                  aria-label={t("aiIntake.transcriptDismissAria")}
+                  className="rounded p-0.5 hover:bg-black/5"
                 >
-                  {t("aiIntake.micCancelBtn")}
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             )}
 
-            {recorder.status === "transcribing" && (
-              <div
-                aria-live="polite"
-                className="mb-2.5 flex items-center gap-2 rounded-xl border border-info-ring bg-info-soft px-3 py-2 text-xs text-info-text"
-              >
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <span>{t("aiIntake.micTranscribing")}</span>
-              </div>
-            )}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              multiple
+              onChange={handleAttachChange}
+              className="sr-only"
+              tabIndex={-1}
+            />
 
             <div className="overflow-hidden rounded-2xl border border-border-subtle bg-surface-elevated transition-colors focus-within:border-brand-500 focus-within:bg-surface focus-within:ring-2 focus-within:ring-brand-500/20">
-              {transcriptNotice && (
+              {/* Attached photo/file previews inside the composer box (never sent to LLM) */}
+              {files.length > 0 && (
+                <div className="flex flex-wrap gap-2 border-b border-border-subtle/70 px-3 pb-2 pt-2.5">
+                  {files.map((file) => (
+                    <div
+                      key={file.id}
+                      className="group relative flex items-center gap-2 rounded-xl border border-border-subtle bg-surface p-1.5 pr-7"
+                    >
+                      {file.previewUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={file.previewUrl}
+                          alt={file.name}
+                          className="h-10 w-10 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-info-soft text-info-text">
+                          <FileText className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                      )}
+                      <div className="max-w-28 min-w-0">
+                        <p className="truncate text-[11px] font-medium text-fg">{file.name}</p>
+                        <p className="text-[10px] text-fg-muted">{formatFileSize(file.size)}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeAttachedFile(file.id)}
+                        aria-label={t("submit.removeFileAria", { name: file.name })}
+                        className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-surface-elevated text-fg-muted hover:bg-danger-soft hover:text-danger-text"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {transcriptNotice && recorder.status === "idle" && (
                 <div className="flex items-center justify-between gap-2 border-b border-border-subtle/70 bg-accent-soft/60 px-3.5 py-1.5 text-[11px] font-medium text-accent-text">
                   <span>{t("aiIntake.transcriptNotice")}</span>
                   <button
@@ -1006,118 +1318,156 @@ export default function AiIntakeAssistant({
                 </div>
               )}
 
-              <label htmlFor="ai-intake-input" className="sr-only">
-                {t("aiIntake.inputPlaceholder")}
-              </label>
-              <textarea
-                ref={textareaRef}
-                id="ai-intake-input"
-                rows={1}
-                value={input}
-                maxLength={1500}
-                disabled={streaming || recorder.status === "transcribing"}
-                onChange={(e) => setInput(e.target.value)}
-                onCompositionStart={() => {
-                  composingRef.current = true;
-                }}
-                onCompositionEnd={() => {
-                  composingRef.current = false;
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
-                      return;
-                    }
-                    e.preventDefault();
-                    void sendTurn(input, messages, questionCount);
-                  }
-                }}
-                placeholder={t("aiIntake.inputPlaceholder")}
-                className="block w-full resize-none border-0 bg-transparent px-4 pb-2 pt-3 text-sm leading-5 text-fg placeholder:text-fg-muted focus:outline-none focus:ring-0 focus-visible:outline-none disabled:opacity-60"
-              />
+              {recorder.status === "recording" ? (
+                /* Live animated waveform inside the composer box (Cancel + Done, no audio player) */
+                <div className="flex items-center gap-2 px-3 py-3 sm:gap-3" aria-live="polite">
+                  <button
+                    type="button"
+                    onClick={recorder.cancelRecording}
+                    aria-label={t("aiIntake.micCancelBtn")}
+                    title={t("aiIntake.micCancelBtn")}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-surface text-fg-secondary transition-colors hover:bg-danger-soft hover:text-danger-text"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
 
-              <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
-                <div className="flex min-w-0 items-center gap-1">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-danger-solid" aria-hidden="true" />
+                    <div
+                      className="flex h-8 min-w-0 flex-1 items-center justify-between gap-[2px] overflow-hidden"
+                      aria-hidden="true"
+                    >
+                      {recorder.levels.map((level, i) => (
+                        <span
+                          key={i}
+                          className="w-1 flex-1 rounded-full bg-brand-500 transition-[height] duration-75"
+                          style={{ height: `${Math.round(level * 100)}%` }}
+                        />
+                      ))}
+                    </div>
+                    <span className="shrink-0 font-mono text-xs font-medium text-fg-secondary">
+                      {formatTimer(recorder.secondsElapsed)}
+                    </span>
+                  </div>
+
                   <button
                     type="button"
-                    disabled
-                    aria-label={t("aiIntake.attachComingSoon")}
-                    title={t("aiIntake.attachComingSoon")}
-                    className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full text-fg-muted/60 transition-colors"
+                    onClick={recorder.stopRecording}
+                    aria-label={t("aiIntake.micDoneAria")}
+                    title={t("aiIntake.micDoneAria")}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700"
                   >
-                    <Paperclip className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled
-                    aria-label={t("aiIntake.locationComingSoon")}
-                    title={t("aiIntake.locationComingSoon")}
-                    className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full text-fg-muted/60 transition-colors"
-                  >
-                    <MapPin className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={streaming || recorder.status === "transcribing"}
-                    onClick={() => {
-                      if (recorder.status === "recording") {
-                        recorder.stopRecording();
-                      } else {
-                        tts.stop();
-                        void recorder.startRecording(locale);
-                      }
-                    }}
-                    aria-label={
-                      recorder.status === "recording"
-                        ? t("aiIntake.micStopAria")
-                        : t("aiIntake.micStartAria")
-                    }
-                    aria-pressed={recorder.status === "recording"}
-                    title={
-                      recorder.status === "recording"
-                        ? t("aiIntake.micStopAria")
-                        : t("aiIntake.micStartAria")
-                    }
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50",
-                      recorder.status === "recording"
-                        ? "bg-danger-solid text-white ring-2 ring-danger-ring"
-                        : "text-fg-secondary hover:bg-surface-subtle hover:text-fg",
-                    )}
-                  >
-                    {recorder.status === "transcribing" ? (
-                      <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : recorder.status === "recording" ? (
-                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    ) : (
-                      <Mic className="h-4 w-4" aria-hidden="true" />
-                    )}
+                    <Check className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
                   </button>
                 </div>
+              ) : recorder.status === "transcribing" ? (
+                <div className="flex items-center gap-2 px-4 py-4 text-xs font-medium text-info-text" aria-live="polite">
+                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>{t("aiIntake.micTranscribing")}</span>
+                </div>
+              ) : (
+                <>
+                  <label htmlFor="ai-intake-input" className="sr-only">
+                    {t("aiIntake.inputPlaceholder")}
+                  </label>
+                  <textarea
+                    ref={textareaRef}
+                    id="ai-intake-input"
+                    rows={1}
+                    value={input}
+                    maxLength={1500}
+                    disabled={streaming}
+                    onChange={(e) => setInput(e.target.value)}
+                    onCompositionStart={() => {
+                      composingRef.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composingRef.current = false;
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
+                        e.preventDefault();
+                        sendFreeTextTurn(input);
+                      }
+                    }}
+                    placeholder={t("aiIntake.inputPlaceholder")}
+                    className="block w-full resize-none border-0 bg-transparent px-4 pb-2 pt-3 text-sm leading-5 text-fg placeholder:text-fg-muted focus:outline-none focus:ring-0 focus-visible:outline-none disabled:opacity-60"
+                  />
 
-                {streaming ? (
-                  <button
-                    type="button"
-                    onClick={handleStop}
-                    aria-label={t("aiIntake.stopBtn")}
-                    title={t("aiIntake.stopBtn")}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-danger-solid text-white transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger-solid"
-                  >
-                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    disabled={!input.trim()}
-                    aria-label={t("aiIntake.sendBtn")}
-                    title={t("aiIntake.sendBtn")}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:bg-border-strong disabled:text-fg-muted"
-                  >
-                    <ArrowUp className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
+                  <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={files.length >= MAX_UPLOAD_FILES}
+                        onClick={() => fileInputRef.current?.click()}
+                        aria-label={t("aiIntake.attachBtnAria")}
+                        title={t("aiIntake.attachBtnAria")}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-secondary transition-colors hover:bg-surface-subtle hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Plus className="h-4 w-4 stroke-[2.2]" aria-hidden="true" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={streaming}
+                        onClick={() => {
+                          tts.stop();
+                          void recorder.startRecording(chatLocale);
+                        }}
+                        aria-label={t("aiIntake.micStartAria")}
+                        title={t("aiIntake.micStartAria")}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-secondary transition-colors hover:bg-surface-subtle hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Mic className="h-4 w-4" aria-hidden="true" />
+                      </button>
+
+                      <select
+                        value={chatLocale}
+                        onChange={(e) => {
+                          setLocaleOverridden(true);
+                          setChatLocale(e.target.value as Locale);
+                        }}
+                        aria-label={t("aiIntake.composerLangAria")}
+                        title={t("aiIntake.composerLangAria")}
+                        className="h-8 rounded-full border border-border-subtle bg-surface px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                      >
+                        {COMPOSER_LOCALE_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.code} lang={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {streaming ? (
+                      <button
+                        type="button"
+                        onClick={handleStop}
+                        aria-label={t("aiIntake.stopBtn")}
+                        title={t("aiIntake.stopBtn")}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-danger-solid text-white transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger-solid"
+                      >
+                        <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!input.trim()}
+                        aria-label={t("aiIntake.sendBtn")}
+                        title={t("aiIntake.sendBtn")}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:bg-border-strong disabled:text-fg-muted"
+                      >
+                        <ArrowUp className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
+
             <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-fg-muted">
               <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
               {t("aiIntake.privacyNote")}
@@ -1236,6 +1586,7 @@ export default function AiIntakeAssistant({
               onClick={() => {
                 setStartOverConfirmOpen(false);
                 setErrorMsg(null);
+                setFileError(null);
                 setStoppedNotice(false);
                 setTranscriptNotice(false);
                 recorder.cancelRecording();

@@ -60,6 +60,20 @@ export interface PolicyAssessment {
   canRejectOrClose: false;
 }
 
+export interface IntakeTurnSnapshot {
+  draft: IntakeDraft;
+  manualFields: ManualFieldsMap;
+  pendingSuggestions: PendingSuggestionsMap;
+  activeStep: IntakeStep;
+  skippedSteps: Array<"duration" | "impact">;
+  questionCount: number;
+  draftReady: boolean;
+  policy: PolicyAssessment | null;
+  confidence: number | null;
+}
+
+export type LocationToolState = "requesting" | "granted" | "denied" | "unavailable";
+
 export interface IntakeChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -67,6 +81,12 @@ export interface IntakeChatMessage {
   quickReplies?: string[];
   step?: IntakeStep;
   createdAt: string;
+  hiddenFromUi?: boolean;
+  selectedOption?: string;
+  optionsLocked?: boolean;
+  feedback?: "like" | "dislike" | null;
+  snapshotBefore?: IntakeTurnSnapshot;
+  locationToolState?: LocationToolState;
 }
 
 export interface AiTurnPayload {
@@ -79,10 +99,13 @@ export interface AiTurnPayload {
   extractedDraft: PartialIntakeDraft;
   confidence: number;
   reasoningSummary: string;
+  requestLocation?: boolean;
+  requestLocationReason?: string | null;
 }
 
 export type IntakeStreamEvent =
   | { type: "policy"; policy: PolicyAssessment }
+  | { type: "tool_call"; toolName: "request_location"; reason: string }
   | {
       type: "partial";
       assistantMessage?: string;

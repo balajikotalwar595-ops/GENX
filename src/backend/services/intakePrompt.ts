@@ -4,9 +4,9 @@ import type { Locale } from "@/i18n/config";
 import type { IntakeFieldKey } from "@/types/intake";
 
 const LANGUAGE_GUIDANCE: Record<Locale, string> = {
-  en: `Respond in clear, polite, everyday Indian English.`,
-  hi: `Respond in simple, polite, everyday Hindi (Devanagari). Avoid heavy formal words. Understand Hinglish (Hindi in Latin script) and mixed Hindi-Marathi input seamlessly.`,
-  mr: `Respond in simple, polite, everyday spoken Marathi (Devanagari), like a helpful municipal desk assistant speaking respectfully ("तुम्ही"). Avoid stiff, bookish, or overly Sanskritized words. Understand colloquial Marathi, mixed Hindi-Marathi, and Roman-script Marathi/Hinglish effortlessly.`,
+  en: `Respond strictly in clear, polite, everyday Indian English.`,
+  hi: `Respond STRICTLY in simple, polite, everyday Hindi written in Devanagari script (हिंदी). Never reply in Roman/Hinglish letters. Avoid heavy formal words. Understand Hinglish and mixed Hindi-Marathi input seamlessly.`,
+  mr: `Respond STRICTLY in simple, polite, everyday spoken Marathi written in Devanagari script (मराठी), like a helpful municipal desk assistant speaking respectfully ("तुम्ही"). Never reply in Roman script or Hindi. Avoid stiff, bookish, or overly Sanskritized words. Understand colloquial Marathi, mixed Hindi-Marathi, and Roman-script input effortlessly.`,
 };
 
 function escapeUntrusted(text: string): string {
@@ -20,6 +20,7 @@ export function buildIntakeSystemPrompt(input: {
   currentDraft?: Record<string, string | undefined>;
   manualFields?: IntakeFieldKey[];
   emergencyDetected: boolean;
+  locationAlreadyShared?: boolean;
 }): string {
   const maxQ = input.maxQuestions ?? MAX_AI_QUESTIONS;
   const remaining = Math.max(0, maxQ - input.questionCount);
@@ -52,6 +53,7 @@ export function buildIntakeSystemPrompt(input: {
     `- If the issue and approximate area/location are clear, OR if remaining == 0, set readyForDraft = true, nextQuestion = null, quickReplies = [], and activeStep = "review".`,
     `- Provide up to 4 short, tappable quickReplies matching nextQuestion (empty array when readyForDraft is true).`,
     `- Do not re-ask fields already filled by the citizen manually. Manually typed fields: ${manualList}.`,
+    `- TOOL (request_location): When the issue location/area is still missing and locationAlreadyShared=${Boolean(input.locationAlreadyShared)} is false, set requestLocation = true and provide a short requestLocationReason so the browser asks permission. If locationAlreadyShared is true or location is already known, set requestLocation = false.`,
     `- Current non-PII draft already present (for context only): ${draftSummary}.`,
     ``,
     `ALLOWED VALUES:`,

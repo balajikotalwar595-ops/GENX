@@ -15,6 +15,7 @@ import type {
   IntakeFieldKey,
   IntakeMode,
   IntakeStep,
+  IntakeTurnSnapshot,
   ManualFieldsMap,
   PartialIntakeDraft,
   PendingSuggestionsMap,
@@ -179,10 +180,41 @@ export default function ComplaintIntakeShell() {
     });
   }, []);
 
+  const restoreSnapshot = useCallback((snapshot: IntakeTurnSnapshot) => {
+    setShared({
+      draft: snapshot.draft,
+      manualFields: snapshot.manualFields,
+      pendingSuggestions: snapshot.pendingSuggestions,
+    });
+    setActiveStep(snapshot.activeStep);
+    setSkippedSteps(snapshot.skippedSteps);
+    setQuestionCount(snapshot.questionCount);
+    setDraftReady(snapshot.draftReady);
+    setPolicy(snapshot.policy);
+    setConfidence(snapshot.confidence);
+  }, []);
+
+  const handleFilesChange = useCallback((next: SelectedEvidenceFile[]) => {
+    setFiles((prev) => {
+      const nextIds = new Set(next.map((f) => f.id));
+      for (const item of prev) {
+        if (item.previewUrl && !nextIds.has(item.id)) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const resetAll = useCallback(() => {
     setShared(createInitialSharedState());
     setGeoCoords(null);
-    setFiles([]);
+    setFiles((prev) => {
+      for (const item of prev) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      return [];
+    });
     setMessages([]);
     setActiveStep("issue");
     setSkippedSteps([]);
@@ -287,6 +319,8 @@ export default function ComplaintIntakeShell() {
             draft={shared.draft}
             manualFields={shared.manualFields}
             pendingSuggestions={shared.pendingSuggestions}
+            geoCoords={geoCoords}
+            files={files}
             messages={messages}
             activeStep={activeStep}
             skippedSteps={skippedSteps}
@@ -302,6 +336,9 @@ export default function ComplaintIntakeShell() {
             onPolicyChange={setPolicy}
             onApplyAiDraft={applyAiExtractedDraft}
             onManualFieldChange={handleManualFieldChange}
+            onGeoCoordsChange={setGeoCoords}
+            onFilesChange={handleFilesChange}
+            onRestoreSnapshot={restoreSnapshot}
             onAcceptSuggestion={acceptSuggestion}
             onDismissSuggestion={dismissSuggestion}
             onSwitchToManual={() => setMode("manual")}
@@ -319,7 +356,7 @@ export default function ComplaintIntakeShell() {
             files={files}
             onFieldChange={handleManualFieldChange}
             onGeoCoordsChange={setGeoCoords}
-            onFilesChange={setFiles}
+            onFilesChange={handleFilesChange}
             onAcceptSuggestion={acceptSuggestion}
             onDismissSuggestion={dismissSuggestion}
             onReset={resetAll}

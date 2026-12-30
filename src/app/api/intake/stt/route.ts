@@ -128,6 +128,7 @@ export async function POST(request: Request): Promise<Response> {
   upstreamForm.append("file", audioEntry, audioEntry.name || `recording${ext}`);
   upstreamForm.append("model", modelName);
   upstreamForm.append("language", localeParsed.data);
+  upstreamForm.append("task", "transcribe");
   upstreamForm.append("response_format", "json");
 
   const headers: Record<string, string> = {};

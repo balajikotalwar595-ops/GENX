@@ -796,6 +796,20 @@
     "ttsUnmuteAria": "वॉइस चालू करें",
     "ttsMutedLabel": "म्यूट",
     "ttsUnmutedLabel": "आवाज़ चालू",
-    "ttsBrowserFallback": "ब्राउज़र आवाज़ का उपयोग हो रहा है।"
+    "ttsBrowserFallback": "ब्राउज़र आवाज़ का उपयोग हो रहा है।",
+    "composerLangAria": "आवाज़ और चैट भाषा",
+    "attachBtnAria": "फ़ोटो या PDF जोड़ें (अधिकतम 4, केवल प्रीव्यू)",
+    "micDoneAria": "रिकॉर्डिंग पूरी करें और टेक्स्ट बनाएँ",
+    "fileErrMaxCount": "आप अधिकतम 4 फ़ाइलें जोड़ सकते हैं।",
+    "fileErrType": "केवल JPG, PNG, WebP या PDF फ़ाइलें ही जोड़ सकते हैं।",
+    "fileErrSize": "हर फ़ाइल 5 MB से छोटी होनी चाहिए।",
+    "copyAria": "जवाब कॉपी करें",
+    "copiedLabel": "कॉपी हो गया",
+    "likeAria": "उपयोगी जवाब",
+    "dislikeAria": "उपयोगी नहीं",
+    "regenerateAria": "दोबारा जवाब बनाएँ",
+    "locToolRequesting": "अनुमानित क्षेत्र की अनुमति माँगी जा रही है...",
+    "locToolGranted": "आपका क्षेत्र ड्राफ़्ट में जुड़ गया है (सटीक निर्देशांक निजी रहते हैं और AI को नहीं भेजे जाते)।",
+    "locToolDenied": "लोकेशन की अनुमति नहीं मिली। कृपया अपनी सड़क, इलाका या पास का लैंडमार्क टाइप करें।"
   }
 }

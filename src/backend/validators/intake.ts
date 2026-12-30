@@ -63,6 +63,7 @@ export const intakeChatRequestSchema = z
     currentDraft: intakeDraftForAiSchema.optional(),
     manualFields: z.array(intakeFieldKeySchema).max(9).optional(),
     questionCount: z.number().int().min(0).max(MAX_AI_QUESTIONS),
+    locationAlreadyShared: z.boolean().optional(),
   })
   .strict();
 
@@ -120,6 +121,16 @@ export const aiIntakeLlmOutputSchema = z.object({
   suggestedSensitivity: z
     .boolean()
     .describe("True if the issue may involve danger, harassment, corruption, minors, or urgent safety risk."),
+  requestLocation: z
+    .boolean()
+    .describe(
+      "Invoke the request_location tool (set true) when location is missing and locationAlreadyShared is false so the browser asks permission.",
+    ),
+  requestLocationReason: z
+    .string()
+    .max(160)
+    .nullable()
+    .describe("Short plain-language reason why approximate location is needed, or null."),
   reasoningSummary: z
     .string()
     .max(240)

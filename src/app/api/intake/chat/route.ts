@@ -10,6 +10,7 @@ import {
   evaluateIntakePolicy,
 } from "@/backend/services/intakePolicyGate";
 import { buildIntakeSystemPrompt, buildUntrustedMessages } from "@/backend/services/intakePrompt";
+import { buildRequestLocationToolEvent } from "@/backend/services/intakeTools";
 import { aiIntakeLlmOutputSchema, intakeChatRequestSchema } from "@/backend/validators/intake";
 import { WARD_OPTIONS } from "@/data/dashboard";
 import type { AiTurnPayload, IntakeStreamEvent, PartialIntakeDraft } from "@/types/intake";
@@ -152,7 +153,8 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const { locale, messages, currentDraft, manualFields, questionCount } = validated.data;
+  const { locale, messages, currentDraft, manualFields, questionCount, locationAlreadyShared } =
+    validated.data;
 
   // Run deterministic emergency & sensitive checks BEFORE calling the LLM.
   // Raw citizen text is evaluated in memory only and never logged.
@@ -206,6 +208,7 @@ export async function POST(request: Request): Promise<Response> {
     currentDraft: sanitizedDraft,
     manualFields,
     emergencyDetected: preCheckPolicy.emergency,
+    locationAlreadyShared: Boolean(locationAlreadyShared || currentDraft?.location?.trim()),
   });
   const llmMessages = buildUntrustedMessages(redactedMessages);
 
@@ -283,6 +286,18 @@ export async function POST(request: Request): Promise<Response> {
         // Enforce maximum 4 questions hard limit server-side regardless of model output.
         const reachedLimit = questionCount >= MAX_AI_QUESTIONS;
         const readyForDraft = reachedLimit || output.readyForDraft || !output.nextQuestion;
+        const shouldRequestLocation =
+          Boolean(output.requestLocation) &&
+          !locationAlreadyShared &&
+          !currentDraft?.location?.trim() &&
+          !output.extractedDraft.location?.trim();
+
+        if (shouldRequestLocation) {
+          controller.enqueue(
+            encodeNdjson(buildRequestLocationToolEvent(output.requestLocationReason)),
+          );
+        }
+
         const normalizedPayload: AiTurnPayload = {
           assistantMessage: output.assistantMessage.trim(),
           nextQuestion: readyForDraft ? null : (output.nextQuestion?.trim() ?? null),
@@ -298,6 +313,8 @@ export async function POST(request: Request): Promise<Response> {
           extractedDraft: cleanExtractedDraft(output.extractedDraft, policy.minimumPriority),
           confidence: output.confidence,
           reasoningSummary: output.reasoningSummary.trim(),
+          requestLocation: shouldRequestLocation,
+          requestLocationReason: shouldRequestLocation ? output.requestLocationReason : null,
         };
 
         controller.enqueue(
