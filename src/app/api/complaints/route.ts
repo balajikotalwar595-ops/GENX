@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
   const limited = checkRateLimit(request, "complaints-create", 20, 60_000);
   if (limited) return limited;
 
-  const parsedBody = await safeParseJson(request, 64 * 1024);
+  const parsedBody = await safeParseJson(request, 2 * 1024 * 1024);
   if (!parsedBody.ok) return parsedBody.response;
 
   try {

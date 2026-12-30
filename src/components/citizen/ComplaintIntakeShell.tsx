@@ -301,17 +301,25 @@ export default function ComplaintIntakeShell() {
     setConfidence(snapshot.confidence);
   }, []);
 
-  const handleFilesChange = useCallback((next: SelectedEvidenceFile[]) => {
-    setFiles((prev) => {
-      const nextIds = new Set(next.map((f) => f.id));
-      for (const item of prev) {
-        if (item.previewUrl && !nextIds.has(item.id)) {
-          URL.revokeObjectURL(item.previewUrl);
+  const handleFilesChange = useCallback(
+    (
+      updater:
+        | SelectedEvidenceFile[]
+        | ((prev: SelectedEvidenceFile[]) => SelectedEvidenceFile[]),
+    ) => {
+      setFiles((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        const nextIds = new Set(next.map((f) => f.id));
+        for (const item of prev) {
+          if (item.previewUrl && !nextIds.has(item.id)) {
+            URL.revokeObjectURL(item.previewUrl);
+          }
         }
-      }
-      return next;
-    });
-  }, []);
+        return next;
+      });
+    },
+    [],
+  );
 
   const resetAll = useCallback(() => {
     setShared(createInitialSharedState());

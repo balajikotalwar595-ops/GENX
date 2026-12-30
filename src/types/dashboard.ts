@@ -28,12 +28,98 @@ export interface TimelineEntry {
   state: "completed" | "current" | "upcoming" | "rejected";
 }
 
+export type EvidenceAiVerdict = "AI_GENERATED" | "LIKELY_REAL" | "UNCERTAIN" | "NOT_APPLICABLE";
+
+export interface EvidenceAiAnalysis {
+  verdict: EvidenceAiVerdict;
+  confidence: number; // 0-100
+  label: string;
+  detectedTool?: string;
+  method: "metadata" | "vision" | "hybrid" | "none";
+  signals: string[];
+  analyzedAtIso?: string;
+}
+
+export interface EvidenceExifGps {
+  lat: number;
+  lng: number;
+  altitudeMeters?: number;
+  gpsDateStamp?: string;
+  gpsTimeStamp?: string;
+  resolvedAddress?: string;
+}
+
+export interface EvidenceUploadLocation {
+  address?: string;
+  ward?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface EvidenceRawTag {
+  key: string;
+  value: string;
+}
+
+export interface EvidenceMetadata {
+  mimeType?: string;
+  fileExtension?: string;
+  fileSizeBytes?: number;
+  width?: number;
+  height?: number;
+  megapixels?: string;
+  aspectRatio?: string;
+  colorDepth?: string;
+  bitsPerPixel?: string;
+  dpi?: string;
+  hasAlpha?: boolean;
+  lastModifiedIso?: string;
+  uploadedAtIso?: string;
+  sha256Prefix?: string;
+  cameraMake?: string;
+  cameraModel?: string;
+  lensMake?: string;
+  lensModel?: string;
+  exposureTime?: string;
+  fNumber?: string;
+  iso?: number;
+  focalLength?: string;
+  focalLength35mm?: string;
+  flash?: string;
+  whiteBalance?: string;
+  exposureProgram?: string;
+  meteringMode?: string;
+  orientation?: string;
+  colorSpace?: string;
+  software?: string;
+  artist?: string;
+  copyright?: string;
+  imageDescription?: string;
+  dateTimeOriginal?: string;
+  dateTimeDigitized?: string;
+  dateTimeModifiedExif?: string;
+  offsetTimeOriginal?: string;
+  hasExif?: boolean;
+  hasXmp?: boolean;
+  hasIccProfile?: boolean;
+  hasIptc?: boolean;
+  hasC2pa?: boolean;
+  exifGps?: EvidenceExifGps;
+  uploadLocation?: EvidenceUploadLocation;
+  aiMetadataTags?: string[];
+  rawTextChunks?: EvidenceRawTag[];
+  aiAnalysis?: EvidenceAiAnalysis;
+}
+
 export interface EvidencePreview {
   id: string;
   fileName: string;
   kind: "Photo" | "Document";
   sizeLabel: string;
   note: string;
+  mimeType?: string;
+  previewDataUrl?: string;
+  metadata?: EvidenceMetadata;
 }
 
 export interface ComplaintDetail extends Complaint {

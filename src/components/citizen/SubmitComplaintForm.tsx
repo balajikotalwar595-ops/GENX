@@ -9,8 +9,11 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Bot,
+  Camera,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   FileImage,
   FileText,
@@ -20,6 +23,7 @@ import {
   PhoneCall,
   Plus,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -40,12 +44,14 @@ import {
   queryGeolocationPermission,
   WARD_COORDINATES,
 } from "@/lib/locationAuto";
+import { analyzeEvidenceFileOnClient } from "@/lib/evidenceMetadata";
 import { formatFileSize } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type {
   ComplaintCategory,
   ComplaintDetail,
   ComplaintPriority,
+  EvidenceMetadata,
   EvidencePreview,
 } from "@/types/dashboard";
 import type {
@@ -79,7 +85,14 @@ export interface SelectedEvidenceFile {
   type: string;
   size: number;
   previewUrl?: string;
+  previewDataUrl?: string;
+  metadata?: EvidenceMetadata;
+  analyzing?: boolean;
 }
+
+export type FilesUpdater =
+  | SelectedEvidenceFile[]
+  | ((prev: SelectedEvidenceFile[]) => SelectedEvidenceFile[]);
 
 interface FormErrors {
   title?: string;
@@ -97,7 +110,7 @@ interface SubmitComplaintFormProps {
   files: SelectedEvidenceFile[];
   onFieldChange: <K extends IntakeFieldKey>(field: K, value: IntakeDraft[K]) => void;
   onGeoCoordsChange: (coords: GeoCoordinates | null) => void;
-  onFilesChange: (files: SelectedEvidenceFile[]) => void;
+  onFilesChange: (updater: FilesUpdater) => void;
   onAcceptSuggestion: (field: IntakeFieldKey) => void;
   onDismissSuggestion: (field: IntakeFieldKey) => void;
   onReset: () => void;
@@ -164,6 +177,12 @@ export default function SubmitComplaintForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submittedRecord, setSubmittedRecord] = useState<ComplaintDetail | null>(null);
   const [copiedId, setCopiedId] = useState<boolean>(false);
+  const [lightboxFile, setLightboxFile] = useState<SelectedEvidenceFile | null>(null);
+
+  const isAnalyzingAny = files.some((f) => f.analyzing);
+  const hasAiGeneratedEvidence = files.some(
+    (f) => f.metadata?.aiAnalysis?.verdict === "AI_GENERATED",
+  );
 
   const selectedCoords = geoCoords ?? WARD_COORDINATES[draft.ward] ?? { lat: 19.076, lng: 72.8777 };
 
@@ -194,10 +213,10 @@ export default function SubmitComplaintForm({
     }
 
     const rejectedReasons: string[] = [];
-    const accepted: SelectedEvidenceFile[] = [];
+    const acceptedPairs: Array<{ item: SelectedEvidenceFile; raw: File }> = [];
 
     for (const file of incoming) {
-      if (accepted.length >= remainingSlots) {
+      if (acceptedPairs.length >= remainingSlots) {
         rejectedReasons.push(`Only ${MAX_FILES} files can be attached.`);
         break;
       }
@@ -210,17 +229,40 @@ export default function SubmitComplaintForm({
         continue;
       }
       const isImage = file.type.startsWith("image/");
-      accepted.push({
-        id: `${file.name}-${file.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: file.name,
-        type: file.type || "application/octet-stream",
-        size: file.size,
-        previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+      const id = `${file.name}-${file.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      acceptedPairs.push({
+        raw: file,
+        item: {
+          id,
+          name: file.name,
+          type: file.type || "application/octet-stream",
+          size: file.size,
+          previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+          analyzing: isImage,
+        },
       });
     }
 
-    if (accepted.length > 0) {
-      onFilesChange([...files, ...accepted].slice(0, MAX_FILES));
+    if (acceptedPairs.length > 0) {
+      const nextItems = acceptedPairs.map((pair) => pair.item);
+      onFilesChange((prev) => [...prev, ...nextItems].slice(0, MAX_FILES));
+
+      for (const { item, raw } of acceptedPairs) {
+        void analyzeEvidenceFileOnClient(raw).then(({ previewDataUrl, metadata }) => {
+          onFilesChange((prev) =>
+            prev.map((entry) =>
+              entry.id === item.id
+                ? {
+                    ...entry,
+                    previewDataUrl,
+                    metadata,
+                    analyzing: false,
+                  }
+                : entry,
+            ),
+          );
+        });
+      }
     }
     if (rejectedReasons.length > 0) {
       setFileError(rejectedReasons[0]);
@@ -232,17 +274,17 @@ export default function SubmitComplaintForm({
     event.target.value = "";
   };
 
-  const handleDragOver = (event: DragEvent<HTMLLabelElement>): void => {
+  const handleDragOver = (event: DragEvent<HTMLElement>): void => {
     event.preventDefault();
     setDragging(true);
   };
 
-  const handleDragLeave = (event: DragEvent<HTMLLabelElement>): void => {
+  const handleDragLeave = (event: DragEvent<HTMLElement>): void => {
     event.preventDefault();
     setDragging(false);
   };
 
-  const handleDrop = (event: DragEvent<HTMLLabelElement>): void => {
+  const handleDrop = (event: DragEvent<HTMLElement>): void => {
     event.preventDefault();
     setDragging(false);
     addSelectedFiles(Array.from(event.dataTransfer.files ?? []));
@@ -304,14 +346,6 @@ export default function SubmitComplaintForm({
       return;
     }
 
-    const evidence: EvidencePreview[] = files.map((file) => ({
-      id: file.id,
-      fileName: file.name,
-      kind: file.type.startsWith("image/") ? "Photo" : "Document",
-      sizeLabel: formatFileSize(file.size),
-      note: "Attached by citizen during complaint submission.",
-    }));
-
     setSubmitting(true);
     try {
       // Pre-submit auto-location safety net: if GPS permission is already granted and coords aren't captured yet, grab them seamlessly.
@@ -342,6 +376,38 @@ export default function SubmitComplaintForm({
           }
         }
       }
+
+      const submittedAtIso = new Date().toISOString();
+      const evidence: EvidencePreview[] = files.map((file) => {
+        const verdict = file.metadata?.aiAnalysis?.verdict;
+        const note =
+          verdict === "AI_GENERATED"
+            ? `AI-generated image flagged (${file.metadata?.aiAnalysis?.confidence ?? 90}% confidence).`
+            : verdict === "LIKELY_REAL"
+              ? "Attached by citizen · image authenticity checked."
+              : "Attached by citizen during complaint submission.";
+        return {
+          id: file.id,
+          fileName: file.name,
+          kind: file.type.startsWith("image/") ? "Photo" : "Document",
+          sizeLabel: formatFileSize(file.size),
+          note,
+          mimeType: file.type || file.metadata?.mimeType,
+          previewDataUrl: file.previewDataUrl,
+          metadata: {
+            ...(file.metadata ?? {}),
+            mimeType: file.type || file.metadata?.mimeType,
+            fileSizeBytes: file.size,
+            uploadedAtIso: submittedAtIso,
+            uploadLocation: {
+              address: finalLocation.trim() || undefined,
+              ward: finalWard || undefined,
+              lat: finalCoords.lat,
+              lng: finalCoords.lng,
+            },
+          },
+        };
+      });
 
       const created = await createComplaintViaApi({
         title: draft.title,
@@ -691,26 +757,16 @@ export default function SubmitComplaintForm({
               </div>
 
               <div className="mt-5 space-y-4">
-                <label
-                  htmlFor="evidence-input"
+                <div
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
-                  className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition-colors ${
+                  className={`rounded-xl border border-dashed transition-colors ${
                     dragging
                       ? "border-brand-500 bg-accent-soft/70"
-                      : "border-border-strong bg-surface-elevated/60 hover:border-brand-500 hover:bg-accent-soft/40"
+                      : "border-border-strong bg-surface-elevated/60"
                   }`}
                 >
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-info-text ring-1 ring-border-subtle">
-                    <Paperclip className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  <span className="mt-3 text-sm font-semibold text-fg">
-                    {t("submit.filePickerTitle")}
-                  </span>
-                  <span className="mt-1 text-xs text-fg-muted">
-                    {t("submit.filePickerHint")} ({files.length}/{MAX_FILES})
-                  </span>
                   <input
                     id="evidence-input"
                     type="file"
@@ -719,7 +775,249 @@ export default function SubmitComplaintForm({
                     onChange={handleFileChange}
                     className="sr-only"
                   />
-                </label>
+
+                  {files.length === 0 ? (
+                    <label
+                      htmlFor="evidence-input"
+                      className="flex cursor-pointer flex-col items-center justify-center px-4 py-8 text-center transition-colors hover:bg-accent-soft/30"
+                    >
+                      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-info-text ring-1 ring-border-subtle">
+                        <Paperclip className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <span className="mt-3 text-sm font-semibold text-fg">
+                        {t("submit.filePickerTitle")}
+                      </span>
+                      <span className="mt-1 text-xs text-fg-muted">
+                        JPG, PNG, WebP, or PDF · Metadata &amp; AI authenticity check ({files.length}/{MAX_FILES})
+                      </span>
+                    </label>
+                  ) : (
+                    <div className="p-3 sm:p-4">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-fg">
+                          <Paperclip className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
+                          <span>
+                            Attached Evidence ({files.length}/{MAX_FILES})
+                          </span>
+                          {isAnalyzingAny && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-info-soft px-2 py-0.5 text-[11px] font-medium text-info-text">
+                              <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              Analyzing metadata &amp; AI...
+                            </span>
+                          )}
+                        </div>
+                        {files.length < MAX_FILES && (
+                          <label
+                            htmlFor="evidence-input"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-brand-500 hover:text-brand-600"
+                          >
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            Add More
+                          </label>
+                        )}
+                      </div>
+
+                      <div className="overflow-x-auto rounded-lg border border-border-subtle bg-surface">
+                        <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-border-subtle bg-surface-elevated/80 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                              <th className="px-3 py-2.5">Preview</th>
+                              <th className="px-3 py-2.5">File &amp; Camera Info</th>
+                              <th className="px-3 py-2.5">Location &amp; Time</th>
+                              <th className="px-3 py-2.5">AI / Origin Check</th>
+                              <th className="px-3 py-2.5 text-right">Remove</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border-subtle">
+                            {files.map((file) => {
+                              const meta = file.metadata;
+                              const ai = meta?.aiAnalysis;
+                              const imgSrc = file.previewUrl || file.previewDataUrl;
+                              const cameraLabel = [meta?.cameraMake, meta?.cameraModel]
+                                .filter(Boolean)
+                                .join(" ");
+                              const opticsLabel = [
+                                meta?.fNumber,
+                                meta?.exposureTime,
+                                meta?.iso ? `ISO ${meta.iso}` : null,
+                                meta?.focalLength,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ");
+                              const dimensions =
+                                meta?.width && meta?.height
+                                  ? `${meta.width}×${meta.height}px${meta.megapixels ? ` (${meta.megapixels})` : ""}`
+                                  : null;
+                              const timeDisplay =
+                                meta?.dateTimeOriginal ||
+                                (meta?.lastModifiedIso
+                                  ? new Date(meta.lastModifiedIso).toLocaleString("en-IN", {
+                                      dateStyle: "medium",
+                                      timeStyle: "short",
+                                    })
+                                  : null);
+                              const gpsDisplay = meta?.exifGps
+                                ? meta.exifGps.resolvedAddress ||
+                                  `${meta.exifGps.lat.toFixed(4)}, ${meta.exifGps.lng.toFixed(4)}`
+                                : null;
+
+                              return (
+                                <tr
+                                  key={file.id}
+                                  className="align-middle transition-colors hover:bg-surface-elevated/40"
+                                >
+                                  <td className="w-16 px-3 py-2.5">
+                                    {imgSrc ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setLightboxFile(file)}
+                                        className="group relative block h-12 w-12 overflow-hidden rounded-lg border border-border-subtle bg-surface-elevated"
+                                        title="Click to inspect full photo & metadata"
+                                      >
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img
+                                          src={imgSrc}
+                                          alt={file.name}
+                                          className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                                        />
+                                      </button>
+                                    ) : file.type === "application/pdf" ? (
+                                      <span className="flex h-12 w-12 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-info-text">
+                                        <FileText className="h-5 w-5" aria-hidden="true" />
+                                      </span>
+                                    ) : (
+                                      <span className="flex h-12 w-12 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-info-text">
+                                        <FileImage className="h-5 w-5" aria-hidden="true" />
+                                      </span>
+                                    )}
+                                  </td>
+
+                                  <td className="max-w-[210px] px-3 py-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setLightboxFile(file)}
+                                      className="block max-w-full truncate text-left font-semibold text-fg hover:text-brand-600 hover:underline"
+                                      title="Click to view full extracted metadata"
+                                    >
+                                      {file.name}
+                                    </button>
+                                    <p className="mt-0.5 text-[11px] text-fg-muted">
+                                      {formatFileSize(file.size)}
+                                      {dimensions ? ` · ${dimensions}` : ""}
+                                    </p>
+                                    {cameraLabel ? (
+                                      <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-fg-secondary">
+                                        <Camera className="h-3 w-3 shrink-0 text-info-text" aria-hidden="true" />
+                                        <span className="truncate">{cameraLabel}</span>
+                                      </p>
+                                    ) : meta?.software ? (
+                                      <p className="mt-0.5 truncate text-[11px] text-fg-secondary">
+                                        Software: {meta.software}
+                                      </p>
+                                    ) : null}
+                                    {opticsLabel && (
+                                      <p className="mt-0.5 truncate text-[10px] text-fg-muted">
+                                        {opticsLabel}
+                                      </p>
+                                    )}
+                                  </td>
+
+                                  <td className="max-w-[200px] px-3 py-2.5">
+                                    <p className="flex items-start gap-1 text-[11px] text-fg-secondary">
+                                      <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-info-text" aria-hidden="true" />
+                                      <span className="line-clamp-2">
+                                        {gpsDisplay
+                                          ? `EXIF: ${gpsDisplay}`
+                                          : draft.location.trim()
+                                            ? `No photo GPS (Form: ${draft.ward})`
+                                            : "No EXIF GPS in image"}
+                                      </span>
+                                    </p>
+                                    <p className="mt-1 flex items-center gap-1 text-[11px] text-fg-muted">
+                                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      <span className="truncate">
+                                        {timeDisplay
+                                          ? meta?.dateTimeOriginal
+                                            ? `Taken: ${timeDisplay}`
+                                            : `Modified: ${timeDisplay}`
+                                          : "Scanning time..."}
+                                      </span>
+                                    </p>
+                                  </td>
+
+                                  <td className="px-3 py-2.5">
+                                    {file.analyzing ? (
+                                      <span className="inline-flex items-center gap-1.5 rounded-full bg-info-soft px-2.5 py-1 text-[11px] font-medium text-info-text ring-1 ring-info-ring">
+                                        <LoaderCircle
+                                          className="h-3 w-3 animate-spin"
+                                          aria-hidden="true"
+                                        />
+                                        Checking...
+                                      </span>
+                                    ) : ai?.verdict === "AI_GENERATED" ? (
+                                      <div className="space-y-1">
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-1 text-[11px] font-semibold text-danger-text ring-1 ring-danger-ring">
+                                          <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                                          AI Generated ({ai.confidence}%)
+                                        </span>
+                                        {ai.detectedTool && (
+                                          <p className="text-[10px] text-danger-text/90">
+                                            {ai.detectedTool}
+                                          </p>
+                                        )}
+                                      </div>
+                                    ) : ai?.verdict === "LIKELY_REAL" ? (
+                                      <div className="space-y-1">
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-semibold text-accent-text ring-1 ring-accent-ring">
+                                          <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                          Authentic Photo ({ai.confidence}%)
+                                        </span>
+                                      </div>
+                                    ) : ai?.verdict === "NOT_APPLICABLE" ? (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-surface-elevated px-2.5 py-1 text-[11px] font-medium text-fg-muted ring-1 ring-border-subtle">
+                                        Document
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-1 text-[11px] font-semibold text-warning-text ring-1 ring-warning-ring">
+                                        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                                        Unverified / No EXIF
+                                      </span>
+                                    )}
+                                  </td>
+
+                                  <td className="px-3 py-2.5 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => removeFile(file.id)}
+                                      className="inline-flex rounded-lg p-1.5 text-fg-muted transition-colors hover:bg-danger-soft hover:text-danger-text"
+                                      aria-label={t("submit.removeFileAria", { name: file.name })}
+                                    >
+                                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {hasAiGeneratedEvidence && (
+                        <div
+                          role="status"
+                          className="mt-3 flex items-start gap-2 rounded-lg border border-danger-ring bg-danger-soft px-3 py-2 text-[11px] leading-relaxed text-danger-text"
+                        >
+                          <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            <strong>AI-Generated Image Detected:</strong> This image was flagged as
+                            AI-generated. Its full metadata and AI authenticity report will be shown
+                            to the assigned officer on this complaint.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {fileError && (
                   <div
@@ -729,47 +1027,6 @@ export default function SubmitComplaintForm({
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{fileError}</span>
                   </div>
-                )}
-
-                {files.length > 0 && (
-                  <ul className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-surface">
-                    {files.map((file) => (
-                      <li key={file.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          {file.previewUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={file.previewUrl}
-                              alt={file.name}
-                              className="h-10 w-10 shrink-0 rounded-lg border border-border-subtle object-cover"
-                            />
-                          ) : file.type === "application/pdf" ? (
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-elevated text-info-text">
-                              <FileText className="h-4 w-4" aria-hidden="true" />
-                            </span>
-                          ) : (
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-elevated text-info-text">
-                              <FileImage className="h-4 w-4" aria-hidden="true" />
-                            </span>
-                          )}
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-fg">{file.name}</p>
-                            <p className="text-xs text-fg-muted">
-                              {formatFileSize(file.size)} · {t("submit.fileLocalLabel")}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => removeFile(file.id)}
-                          className="rounded-lg p-1.5 text-fg-muted hover:bg-danger-soft hover:text-danger-text"
-                          aria-label={t("submit.removeFileAria", { name: file.name })}
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
                 )}
               </div>
             </section>
@@ -861,13 +1118,22 @@ export default function SubmitComplaintForm({
               )}
 
               <div className="mt-5 space-y-2.5">
-                <Button type="submit" size="lg" disabled={submitting} className="w-full">
-                  {submitting ? (
+                <Button
+                  type="submit"
+                  size="lg"
+                  disabled={submitting || isAnalyzingAny}
+                  className="w-full"
+                >
+                  {submitting || isAnalyzingAny ? (
                     <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                   )}
-                  {submitting ? "Saving to Database..." : t("submit.submitButton")}
+                  {submitting
+                    ? "Saving to Database..."
+                    : isAnalyzingAny
+                      ? "Analyzing Evidence..."
+                      : t("submit.submitButton")}
                 </Button>
                 <Button
                   type="button"
@@ -891,6 +1157,164 @@ export default function SubmitComplaintForm({
           </aside>
         </form>
       </div>
+
+      <Dialog
+        open={lightboxFile !== null}
+        onClose={() => setLightboxFile(null)}
+        title={lightboxFile?.name ?? "Evidence Preview"}
+        description={
+          lightboxFile
+            ? `${formatFileSize(lightboxFile.size)}${
+                lightboxFile.metadata?.width && lightboxFile.metadata?.height
+                  ? ` · ${lightboxFile.metadata.width}×${lightboxFile.metadata.height}px`
+                  : ""
+              }`
+            : undefined
+        }
+      >
+        {lightboxFile && (
+          <div className="max-h-[75vh] space-y-3 overflow-y-auto pr-1">
+            {(lightboxFile.previewUrl || lightboxFile.previewDataUrl) && (
+              <div className="overflow-hidden rounded-xl border border-border-subtle bg-surface-elevated">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={lightboxFile.previewUrl || lightboxFile.previewDataUrl}
+                  alt={lightboxFile.name}
+                  className="max-h-[300px] w-full object-contain"
+                />
+              </div>
+            )}
+            {lightboxFile.metadata && (
+              <div className="overflow-x-auto rounded-xl border border-border-subtle bg-surface">
+                <table className="w-full border-collapse text-left text-xs">
+                  <tbody className="divide-y divide-border-subtle">
+                    <tr>
+                      <th className="w-36 bg-surface-elevated/70 px-3 py-2 font-medium text-fg-muted">
+                        AI / Origin
+                      </th>
+                      <td className="px-3 py-2 font-semibold text-fg">
+                        {lightboxFile.metadata.aiAnalysis
+                          ? `${lightboxFile.metadata.aiAnalysis.label} (${lightboxFile.metadata.aiAnalysis.confidence}%)${
+                              lightboxFile.metadata.aiAnalysis.detectedTool
+                                ? ` · ${lightboxFile.metadata.aiAnalysis.detectedTool}`
+                                : ""
+                            }`
+                          : "Checking..."}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="bg-surface-elevated/70 px-3 py-2 font-medium text-fg-muted">
+                        Photo GPS Location
+                      </th>
+                      <td className="px-3 py-2 text-fg-secondary">
+                        {lightboxFile.metadata.exifGps ? (
+                          <span>
+                            {lightboxFile.metadata.exifGps.resolvedAddress
+                              ? `${lightboxFile.metadata.exifGps.resolvedAddress} `
+                              : ""}
+                            ({lightboxFile.metadata.exifGps.lat}, {lightboxFile.metadata.exifGps.lng}
+                            {lightboxFile.metadata.exifGps.altitudeMeters !== undefined
+                              ? `, ${lightboxFile.metadata.exifGps.altitudeMeters}m`
+                              : ""}
+                            )
+                          </span>
+                        ) : (
+                          "Not embedded in photo EXIF"
+                        )}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="bg-surface-elevated/70 px-3 py-2 font-medium text-fg-muted">
+                        Capture / File Time
+                      </th>
+                      <td className="px-3 py-2 text-fg-secondary">
+                        {lightboxFile.metadata.dateTimeOriginal
+                          ? `Taken: ${lightboxFile.metadata.dateTimeOriginal}${
+                              lightboxFile.metadata.offsetTimeOriginal
+                                ? ` (${lightboxFile.metadata.offsetTimeOriginal})`
+                                : ""
+                            }`
+                          : lightboxFile.metadata.lastModifiedIso
+                            ? `Modified: ${new Date(lightboxFile.metadata.lastModifiedIso).toLocaleString("en-IN")}`
+                            : "Not available"}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="bg-surface-elevated/70 px-3 py-2 font-medium text-fg-muted">
+                        Camera &amp; Optics
+                      </th>
+                      <td className="px-3 py-2 text-fg-secondary">
+                        {[
+                          [lightboxFile.metadata.cameraMake, lightboxFile.metadata.cameraModel]
+                            .filter(Boolean)
+                            .join(" "),
+                          lightboxFile.metadata.lensModel,
+                          lightboxFile.metadata.fNumber,
+                          lightboxFile.metadata.exposureTime,
+                          lightboxFile.metadata.iso ? `ISO ${lightboxFile.metadata.iso}` : null,
+                          lightboxFile.metadata.focalLength,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "No camera EXIF present"}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="bg-surface-elevated/70 px-3 py-2 font-medium text-fg-muted">
+                        Image Specs
+                      </th>
+                      <td className="px-3 py-2 text-fg-secondary">
+                        {[
+                          lightboxFile.metadata.width && lightboxFile.metadata.height
+                            ? `${lightboxFile.metadata.width}×${lightboxFile.metadata.height}px`
+                            : null,
+                          lightboxFile.metadata.megapixels,
+                          lightboxFile.metadata.aspectRatio,
+                          lightboxFile.metadata.colorDepth,
+                          lightboxFile.metadata.dpi,
+                          lightboxFile.metadata.bitsPerPixel,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || formatFileSize(lightboxFile.size)}
+                      </td>
+                    </tr>
+                    {lightboxFile.metadata.software && (
+                      <tr>
+                        <th className="bg-surface-elevated/70 px-3 py-2 font-medium text-fg-muted">
+                          Software
+                        </th>
+                        <td className="px-3 py-2 text-fg-secondary">
+                          {lightboxFile.metadata.software}
+                        </td>
+                      </tr>
+                    )}
+                    {lightboxFile.metadata.sha256Prefix && (
+                      <tr>
+                        <th className="bg-surface-elevated/70 px-3 py-2 font-medium text-fg-muted">
+                          SHA-256 Hash
+                        </th>
+                        <td className="px-3 py-2 font-mono text-[11px] text-fg-muted">
+                          {lightboxFile.metadata.sha256Prefix}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {lightboxFile.metadata?.aiAnalysis?.signals &&
+              lightboxFile.metadata.aiAnalysis.signals.length > 0 && (
+                <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3 text-xs">
+                  <p className="font-semibold text-fg">Forensic Signals:</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-fg-secondary">
+                    {lightboxFile.metadata.aiAnalysis.signals.map((sig, i) => (
+                      <li key={i}>{sig}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </div>
+        )}
+      </Dialog>
 
       <Dialog
         open={submittedRecord !== null}

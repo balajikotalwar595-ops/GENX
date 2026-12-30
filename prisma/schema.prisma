@@ -51,14 +51,17 @@ model Complaint {
 }
 
 model ComplaintEvidence {
-  id          String    @id @default(cuid())
-  complaintId String
-  fileName    String
-  kind        String    @default("Photo")
-  sizeLabel   String
-  note        String
-  createdAt   DateTime  @default(now())
-  complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  id             String    @id @default(cuid())
+  complaintId    String
+  fileName       String
+  kind           String    @default("Photo")
+  sizeLabel      String
+  note           String
+  mimeType       String?
+  previewDataUrl String?   @db.Text
+  metadataJson   Json?
+  createdAt      DateTime  @default(now())
+  complaint      Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
 
   @@index([complaintId])
 }

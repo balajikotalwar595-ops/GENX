@@ -6,11 +6,13 @@ import {
   type ComplaintIntelligenceOutput,
 } from "@/backend/services/complaintIntelligenceService";
 import type { CreateComplaintPayload } from "@/backend/validators/complaint";
+import type { Prisma } from "@/generated/prisma/client";
 import type {
   ComplaintCategory,
   ComplaintDetail,
   ComplaintPriority,
   ComplaintStatus,
+  EvidenceMetadata,
   TimelineEntry,
 } from "@/types/dashboard";
 
@@ -119,6 +121,9 @@ function mapComplaintToDetail(
       kind: ev.kind === "Document" ? "Document" : "Photo",
       sizeLabel: ev.sizeLabel,
       note: ev.note,
+      mimeType: ev.mimeType ?? undefined,
+      previewDataUrl: ev.previewDataUrl ?? undefined,
+      metadata: (ev.metadataJson as EvidenceMetadata | null) ?? undefined,
     })),
     timeline: row.timeline.map((step) => ({
       id: step.id,
@@ -244,6 +249,11 @@ export async function createComplaintWithIntelligenceInDb(
           kind: ev.kind,
           sizeLabel: ev.sizeLabel,
           note: ev.note,
+          mimeType: ev.mimeType ?? ev.metadata?.mimeType ?? null,
+          previewDataUrl: ev.previewDataUrl ?? null,
+          metadataJson: ev.metadata
+            ? (ev.metadata as unknown as Prisma.InputJsonValue)
+            : undefined,
         })),
       },
       timeline: {

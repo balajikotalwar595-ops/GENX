@@ -5,6 +5,7 @@ import type {
   ComplaintCategory,
   ComplaintPriority,
   ComplaintStatus,
+  EvidenceMetadata,
   TimelineEntry,
 } from "@/types/dashboard";
 import type {
@@ -139,11 +140,9 @@ function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
   const status = (row.status as ComplaintStatus) || workflowToCitizenStatus(workflowStatus);
   const sla = computeSlaMeta(row.createdAt, priority, workflowStatus);
 
-  const citizenDetailsNote = row.submittedByName
-    ? `Submitted by ${row.submittedByName}${row.submittedByEmail ? ` (${row.submittedByEmail})` : ""} · Ticket ${row.ticketCode}`
-    : row.submittedByEmail
-      ? `Submitted by ${row.submittedByEmail} · Ticket ${row.ticketCode}`
-      : `Citizen Portal submission · Ticket ${row.ticketCode}`;
+  // Privacy enforcement: NEVER expose complainant name, email, or UID on the Officer Portal.
+  // Only complaint-related identifiers and routing context are shown to officers.
+  const citizenDetailsNote = `Ticket ${row.ticketCode} · ${row.category} · ${row.ward} · Verified Portal Filing`;
 
   const verificationOutcome =
     workflowStatus === "Resolved"
@@ -199,6 +198,9 @@ function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
       kind: ev.kind === "Document" ? "Document" : "Photo",
       sizeLabel: ev.sizeLabel,
       note: ev.note,
+      mimeType: ev.mimeType ?? undefined,
+      previewDataUrl: ev.previewDataUrl ?? undefined,
+      metadata: (ev.metadataJson as EvidenceMetadata | null) ?? undefined,
     })),
     timeline: row.timeline.map((step) => ({
       id: step.id,
@@ -460,7 +462,7 @@ export function buildAuditEvents(rawRows: DbComplaintRow[]): AuditTimelineRecord
       eventType: "CREATION",
       timestampIso: row.createdAt.toISOString(),
       grievanceId: row.id,
-      actorLabel: row.submittedByName || row.submittedByEmail || "Citizen",
+      actorLabel: `Citizen Portal (${row.ticketCode})`,
       title: `Complaint ${row.id} (${row.ticketCode}) registered`,
       summary: `${row.title} — ${row.ward} (${row.category})`,
     });

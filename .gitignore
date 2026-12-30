@@ -22,3 +22,12 @@ next-env.d.ts
 stt-server/.venv/
 **/__pycache__/
 *.py[cod]
+
+# Local HTTPS development certificates & private keys (never commit to Git)
+certificates/
+certs/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx

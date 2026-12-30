@@ -34,7 +34,8 @@ import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import type { GeoCoordinates } from "@/components/ui/CurrentLocationInput";
 import type { LocalArchivedChat } from "./ComplaintIntakeShell";
-import type { SelectedEvidenceFile } from "./SubmitComplaintForm";
+import type { FilesUpdater, SelectedEvidenceFile } from "./SubmitComplaintForm";
+import { analyzeEvidenceFileOnClient } from "@/lib/evidenceMetadata";
 import AiMessageActions from "./AiMessageActions";
 import { useIntakeTts } from "./useIntakeTts";
 import { useVoiceRecorder, type VoiceErrorCode } from "./useVoiceRecorder";
@@ -118,7 +119,7 @@ interface AiIntakeAssistantProps {
   ) => void;
   onManualFieldChange: <K extends IntakeFieldKey>(field: K, value: IntakeDraft[K]) => void;
   onGeoCoordsChange: (coords: GeoCoordinates | null) => void;
-  onFilesChange: (files: SelectedEvidenceFile[]) => void;
+  onFilesChange: (updater: FilesUpdater) => void;
   onRestoreSnapshot: (snapshot: IntakeTurnSnapshot) => void;
   onAcceptSuggestion: (field: IntakeFieldKey) => void;
   onDismissSuggestion: (field: IntakeFieldKey) => void;
@@ -529,13 +530,35 @@ export default function AiIntakeAssistant({
 
       const fallbackCoords = WARD_COORDINATES[finalWard] ?? { lat: 19.076, lng: 72.8777 };
       const coordsToSave = finalCoords ?? fallbackCoords;
-      const evidence: EvidencePreview[] = files.map((file) => ({
-        id: file.id,
-        fileName: file.name,
-        kind: file.type.startsWith("image/") ? "Photo" : "Document",
-        sizeLabel: formatFileSize(file.size),
-        note: "Attached during NextCiv AI complaint submission.",
-      }));
+      const submittedAtIso = new Date().toISOString();
+      const evidence: EvidencePreview[] = files.map((file) => {
+        const verdict = file.metadata?.aiAnalysis?.verdict;
+        const note =
+          verdict === "AI_GENERATED"
+            ? `AI-generated image flagged (${file.metadata?.aiAnalysis?.confidence ?? 90}% confidence).`
+            : "Attached during NextCiv AI complaint submission.";
+        return {
+          id: file.id,
+          fileName: file.name,
+          kind: file.type.startsWith("image/") ? "Photo" : "Document",
+          sizeLabel: formatFileSize(file.size),
+          note,
+          mimeType: file.type || file.metadata?.mimeType,
+          previewDataUrl: file.previewDataUrl,
+          metadata: {
+            ...(file.metadata ?? {}),
+            mimeType: file.type || file.metadata?.mimeType,
+            fileSizeBytes: file.size,
+            uploadedAtIso: submittedAtIso,
+            uploadLocation: {
+              address: finalLocation.trim() || undefined,
+              ward: finalWard || undefined,
+              lat: coordsToSave.lat,
+              lng: coordsToSave.lng,
+            },
+          },
+        };
+      });
 
       const saved = await createComplaintViaApi({
         title: titleVal,
@@ -920,7 +943,7 @@ export default function AiIntakeAssistant({
       return;
     }
 
-    const accepted: SelectedEvidenceFile[] = [];
+    const acceptedPairs: Array<{ item: SelectedEvidenceFile; raw: File }> = [];
     for (const file of picked.slice(0, remainingSlots)) {
       if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
         setFileError(t("aiIntake.fileErrType"));
@@ -930,19 +953,43 @@ export default function AiIntakeAssistant({
         setFileError(t("aiIntake.fileErrSize"));
         continue;
       }
-      accepted.push({
-        id: `${file.name}-${file.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: file.name,
-        type: file.type,
-        size: file.size,
-        previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
+      const isImage = file.type.startsWith("image/");
+      const id = `${file.name}-${file.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      acceptedPairs.push({
+        raw: file,
+        item: {
+          id,
+          name: file.name,
+          type: file.type,
+          size: file.size,
+          previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+          analyzing: isImage,
+        },
       });
     }
     if (picked.length > remainingSlots) {
       setFileError(t("aiIntake.fileErrMaxCount"));
     }
-    if (accepted.length > 0) {
-      onFilesChange([...files, ...accepted].slice(0, MAX_UPLOAD_FILES));
+    if (acceptedPairs.length > 0) {
+      const nextItems = acceptedPairs.map((pair) => pair.item);
+      onFilesChange((prev) => [...prev, ...nextItems].slice(0, MAX_UPLOAD_FILES));
+
+      for (const { item, raw } of acceptedPairs) {
+        void analyzeEvidenceFileOnClient(raw).then(({ previewDataUrl, metadata }) => {
+          onFilesChange((prev) =>
+            prev.map((entry) =>
+              entry.id === item.id
+                ? {
+                    ...entry,
+                    previewDataUrl,
+                    metadata,
+                    analyzing: false,
+                  }
+                : entry,
+            ),
+          );
+        });
+      }
     }
   };
 
@@ -2265,15 +2312,19 @@ export default function AiIntakeAssistant({
             <Button
               type="button"
               variant="primary"
-              disabled={aiSubmitting}
+              disabled={aiSubmitting || files.some((f) => f.analyzing)}
               onClick={() => void handleDirectAiSubmit()}
             >
-              {aiSubmitting ? (
+              {aiSubmitting || files.some((f) => f.analyzing) ? (
                 <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               )}
-              {aiSubmitting ? "Submitting..." : "Submit Complaint"}
+              {aiSubmitting
+                ? "Submitting..."
+                : files.some((f) => f.analyzing)
+                  ? "Analyzing Photo..."
+                  : "Submit Complaint"}
             </Button>
           </div>
         </div>
