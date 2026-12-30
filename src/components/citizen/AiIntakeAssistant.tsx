@@ -33,6 +33,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import type { GeoCoordinates } from "@/components/ui/CurrentLocationInput";
+import type { PolicyOptionsPayload } from "@/backend/services/policyOptionsService";
 import type { LocalArchivedChat } from "./ComplaintIntakeShell";
 import type { SelectedEvidenceFile } from "./SubmitComplaintForm";
 import AiMessageActions from "./AiMessageActions";
@@ -131,6 +132,7 @@ interface AiIntakeAssistantProps {
   onSelectSession?: (session: LocalArchivedChat) => void;
   onRenameSession?: (id: string, nextTitle: string) => void | Promise<void>;
   onDeleteSession?: (id: string) => void | Promise<void>;
+  policyOptions?: PolicyOptionsPayload;
 }
 
 function makeMessageId(): string {
@@ -142,9 +144,11 @@ function sanitizeDraftForRequest(draft: IntakeDraft): PartialIntakeDraft {
   const out: PartialIntakeDraft = {};
   if (draft.title.trim()) out.title = draft.title.trim().slice(0, 160);
   if (draft.category) out.category = draft.category;
+  if (draft.categoryId) out.categoryId = draft.categoryId;
   if (draft.priority) out.priority = draft.priority;
   if (draft.description.trim()) out.description = draft.description.trim().slice(0, 5000);
   if (draft.ward.trim()) out.ward = draft.ward.trim().slice(0, 120);
+  if (draft.taluka.trim()) out.taluka = draft.taluka.trim().slice(0, 80);
   if (draft.location.trim()) out.location = draft.location.trim().slice(0, 240);
   if (draft.landmark.trim()) out.landmark = draft.landmark.trim().slice(0, 200);
   if (draft.duration.trim()) out.duration = draft.duration.trim().slice(0, 200);
@@ -235,6 +239,7 @@ export default function AiIntakeAssistant({
   onSelectSession,
   onRenameSession,
   onDeleteSession,
+  policyOptions = { policyVersion: null, categories: [], talukas: [] },
 }: AiIntakeAssistantProps) {
   const { locale: siteLocale, t, tCategory, tPriority } = useI18n();
   const { user } = useAuth();
@@ -536,9 +541,11 @@ export default function AiIntakeAssistant({
       const saved = await createComplaintViaApi({
         title: titleVal,
         category: categoryVal,
+        categoryId: draft.categoryId || undefined,
         priority: draft.priority,
         description: descVal,
         ward: finalWard,
+        taluka: draft.taluka || undefined,
         location: finalLocation,
         landmark: finalLandmark,
         coordinates: { lat: coordsToSave.lat, lng: coordsToSave.lng },
@@ -964,6 +971,11 @@ export default function AiIntakeAssistant({
     t("aiIntake.starter4"),
   ];
 
+  const getPolicyCategoryLabel = (categoryId: string): string => {
+    const found = policyOptions.categories.find((c) => c.categoryId === categoryId);
+    return found ? found.subcategory : "";
+  };
+
   const draftSummaryFields: Array<{ key: IntakeFieldKey; label: string; value: string }> = [
     { key: "title", label: t("submit.titleLabel"), value: draft.title },
     {
@@ -971,7 +983,21 @@ export default function AiIntakeAssistant({
       label: t("submit.categoryLabel"),
       value: draft.category ? tCategory(draft.category) : "",
     },
+    ...(policyOptions.categories.length > 0 || draft.categoryId
+      ? [
+          {
+            key: "categoryId" as IntakeFieldKey,
+            label: t("submit.policyCategoryLabel"),
+            value: draft.categoryId ? getPolicyCategoryLabel(draft.categoryId) : "",
+          },
+        ]
+      : []),
     { key: "priority", label: t("complaints.colPriority"), value: tPriority(draft.priority) },
+    {
+      key: "taluka",
+      label: t("submit.talukaLabel"),
+      value: draft.taluka,
+    },
     { key: "location", label: t("track.locationLabel"), value: draft.location },
   ];
   if (draft.duration.trim()) {
@@ -1022,6 +1048,58 @@ export default function AiIntakeAssistant({
           <option value="Medium">{tPriority("Medium")}</option>
           <option value="High">{tPriority("High")}</option>
           <option value="Critical">{tPriority("Critical")}</option>
+        </select>
+      );
+    }
+    if (key === "categoryId") {
+      const grouped = policyOptions.categories.reduce<
+        Record<string, PolicyOptionsPayload["categories"]>
+      >((acc, item) => {
+        if (!acc[item.category]) acc[item.category] = [];
+        acc[item.category].push(item);
+        return acc;
+      }, {});
+      return (
+        <select
+          value={draft.categoryId}
+          onChange={(e) => {
+            const nextId = e.target.value;
+            onManualFieldChange("categoryId", nextId);
+            const matched = policyOptions.categories.find((c) => c.categoryId === nextId);
+            if (matched?.uiCategory) {
+              onManualFieldChange("category", matched.uiCategory);
+            }
+          }}
+          className={baseClass}
+          aria-label={t("submit.policyCategoryLabel")}
+        >
+          <option value="">{t("submit.policyCategoryPlaceholder")}</option>
+          {Object.entries(grouped).map(([group, items]) => (
+            <optgroup key={group} label={group}>
+              {items.map((item) => (
+                <option key={item.categoryId} value={item.categoryId}>
+                  {item.subcategory}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      );
+    }
+    if (key === "taluka") {
+      return (
+        <select
+          value={draft.taluka}
+          onChange={(e) => onManualFieldChange("taluka", e.target.value)}
+          className={baseClass}
+          aria-label={t("submit.talukaLabel")}
+        >
+          <option value="">{t("submit.talukaPlaceholder")}</option>
+          {policyOptions.talukas.map((tal) => (
+            <option key={tal} value={tal}>
+              {tal}
+            </option>
+          ))}
         </select>
       );
     }
@@ -1747,16 +1825,26 @@ export default function AiIntakeAssistant({
                   const display =
                     key === "category"
                       ? tCategory(raw as ComplaintCategory)
-                      : key === "priority"
-                        ? tPriority(raw as ComplaintPriority)
-                        : raw;
+                      : key === "categoryId"
+                        ? getPolicyCategoryLabel(raw) || t("submit.policyCategoryPlaceholder")
+                        : key === "priority"
+                          ? tPriority(raw as ComplaintPriority)
+                          : raw;
+                  const fieldLabel =
+                    key === "categoryId"
+                      ? t("submit.policyCategoryLabel")
+                      : key === "taluka"
+                        ? t("submit.talukaLabel")
+                        : key === "category"
+                          ? t("submit.categoryLabel")
+                          : key;
                   return (
                     <li
                       key={key}
                       className="flex flex-col gap-2 rounded-xl border border-info-ring bg-surface p-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
                     >
                       <span className="min-w-0 text-fg-secondary">
-                        <strong className="text-fg">{key}:</strong> {display}
+                        <strong className="text-fg">{fieldLabel}:</strong> {display}
                       </span>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button

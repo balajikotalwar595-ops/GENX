@@ -274,7 +274,13 @@
     "dialogDesc": "No complaint was submitted and no files were uploaded.",
     "dialogBody": "Your draft passed client-side validation. Because this phase is frontend-only, no backend record or ticket ID was generated.",
     "dialogEdit": "Continue Editing",
-    "dialogTrack": "Try Track Complaint"
+    "dialogTrack": "Try Track Complaint",
+    "policyCategoryLabel": "Specific Issue Type",
+    "policyCategoryPlaceholder": "Select specific issue (or leave unsure)",
+    "policyCategoryHint": "Helps route your complaint accurately. Leave blank if unsure — an officer will review it.",
+    "talukaLabel": "Taluka",
+    "talukaPlaceholder": "Select taluka (or leave unsure)",
+    "talukaHint": "Only select if you know your taluka. Leave blank if unsure."
   },
   "track": {
     "eyebrow": "Citizen Portal",

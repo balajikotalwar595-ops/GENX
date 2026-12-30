@@ -6,6 +6,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import AiIntakeAssistant from "./AiIntakeAssistant";
 import SubmitComplaintForm, { type SelectedEvidenceFile } from "./SubmitComplaintForm";
 import type { GeoCoordinates } from "@/components/ui/CurrentLocationInput";
+import type { PolicyOptionsPayload } from "@/backend/services/policyOptionsService";
 import { WARD_OPTIONS } from "@/data/dashboard";
 import { useI18n } from "@/i18n/provider";
 import { cn } from "@/lib/format";
@@ -27,9 +28,11 @@ export function createInitialDraft(): IntakeDraft {
   return {
     title: "",
     category: "",
+    categoryId: "",
     priority: "Medium",
     description: "",
     ward: WARD_OPTIONS[4],
+    taluka: "",
     location: "",
     landmark: "",
     duration: "",
@@ -82,6 +85,30 @@ export default function ComplaintIntakeShell() {
   const [shared, setShared] = useState<SharedDraftState>(createInitialSharedState);
   const [geoCoords, setGeoCoords] = useState<GeoCoordinates | null>(null);
   const [files, setFiles] = useState<SelectedEvidenceFile[]>([]);
+  const [policyOptions, setPolicyOptions] = useState<PolicyOptionsPayload>({
+    policyVersion: null,
+    categories: [],
+    talukas: [],
+  });
+
+  // Load active policy categories and district talukas (no PII, no internal codes shown to citizens).
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/policy/options", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as PolicyOptionsPayload;
+        if (active && Array.isArray(data.categories) && Array.isArray(data.talukas)) {
+          setPolicyOptions(data);
+        }
+      })
+      .catch(() => {
+        // leave options empty gracefully if unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Active AI chat session ID & PostgreSQL-persisted chat history
   const [activeSessionId, setActiveSessionId] = useState<string>(createSessionId);
@@ -221,6 +248,15 @@ export default function ComplaintIntakeShell() {
           const incoming = extracted[field];
           if (typeof incoming !== "string" || !incoming.trim()) return;
 
+          // Rule: AI-suggested categoryId is ALWAYS shown as a suggestion the citizen must confirm or change.
+          if (field === "categoryId") {
+            const normalizedId = incoming.trim().toUpperCase();
+            if (prev.draft.categoryId !== normalizedId) {
+              nextPending.categoryId = normalizedId;
+            }
+            return;
+          }
+
           // Never overwrite a field the citizen manually typed without asking.
           if (prev.manualFields[field]) {
             if (!isSameValue(field, prev.draft, incoming)) {
@@ -248,25 +284,40 @@ export default function ComplaintIntakeShell() {
     [],
   );
 
-  const acceptSuggestion = useCallback((field: IntakeFieldKey) => {
-    setShared((prev) => {
-      const value = prev.pendingSuggestions[field];
-      if (!value) return prev;
-      const nextPending = { ...prev.pendingSuggestions };
-      delete nextPending[field];
-      const nextDraft =
-        field === "category"
-          ? { ...prev.draft, category: value as ComplaintCategory }
-          : field === "priority"
-            ? { ...prev.draft, priority: value as ComplaintPriority }
-            : { ...prev.draft, [field]: value };
-      return {
-        draft: nextDraft,
-        manualFields: prev.manualFields,
-        pendingSuggestions: nextPending,
-      };
-    });
-  }, []);
+  const acceptSuggestion = useCallback(
+    (field: IntakeFieldKey) => {
+      setShared((prev) => {
+        const value = prev.pendingSuggestions[field];
+        if (!value) return prev;
+        const nextPending = { ...prev.pendingSuggestions };
+        delete nextPending[field];
+        if (field === "categoryId") {
+          const matched = policyOptions.categories.find((c) => c.categoryId === value);
+          return {
+            draft: {
+              ...prev.draft,
+              categoryId: value,
+              ...(matched?.uiCategory ? { category: matched.uiCategory } : {}),
+            },
+            manualFields: { ...prev.manualFields, categoryId: true },
+            pendingSuggestions: nextPending,
+          };
+        }
+        const nextDraft =
+          field === "category"
+            ? { ...prev.draft, category: value as ComplaintCategory }
+            : field === "priority"
+              ? { ...prev.draft, priority: value as ComplaintPriority }
+              : { ...prev.draft, [field]: value };
+        return {
+          draft: nextDraft,
+          manualFields: prev.manualFields,
+          pendingSuggestions: nextPending,
+        };
+      });
+    },
+    [policyOptions.categories],
+  );
 
   const dismissSuggestion = useCallback((field: IntakeFieldKey) => {
     setShared((prev) => {
@@ -483,6 +534,7 @@ export default function ComplaintIntakeShell() {
             onSelectSession={handleSelectSession}
             onRenameSession={handleRenameSession}
             onDeleteSession={handleDeleteSession}
+            policyOptions={policyOptions}
           />
         </div>
       ) : (
@@ -491,6 +543,7 @@ export default function ComplaintIntakeShell() {
             draft={shared.draft}
             pendingSuggestions={shared.pendingSuggestions}
             policy={policy}
+            policyOptions={policyOptions}
             geoCoords={geoCoords}
             files={files}
             onFieldChange={handleManualFieldChange}

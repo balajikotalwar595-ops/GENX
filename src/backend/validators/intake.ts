@@ -22,9 +22,11 @@ export const intakePrioritySchema = z.enum(["Low", "Medium", "High", "Critical"]
 export const intakeFieldKeySchema = z.enum([
   "title",
   "category",
+  "categoryId",
   "priority",
   "description",
   "ward",
+  "taluka",
   "location",
   "landmark",
   "duration",
@@ -39,9 +41,11 @@ export const intakeDraftForAiSchema = z
   .object({
     title: z.string().max(160).optional(),
     category: z.union([intakeCategorySchema, z.literal("")]).optional(),
+    categoryId: z.string().max(16).optional(),
     priority: intakePrioritySchema.optional(),
     description: z.string().max(5000).optional(),
     ward: z.string().max(120).optional(),
+    taluka: z.string().max(80).optional(),
     location: z.string().max(240).optional(),
     landmark: z.string().max(200).optional(),
     duration: z.string().max(200).optional(),
@@ -61,7 +65,7 @@ export const intakeChatRequestSchema = z
     locale: intakeLocaleSchema,
     messages: z.array(intakeMessageSchema).min(1).max(INTAKE_LIMITS.maxMessagesPerRequest),
     currentDraft: intakeDraftForAiSchema.optional(),
-    manualFields: z.array(intakeFieldKeySchema).max(9).optional(),
+    manualFields: z.array(intakeFieldKeySchema).max(11).optional(),
     questionCount: z.number().int().min(0).max(MAX_AI_QUESTIONS),
     locationAlreadyShared: z.boolean().optional(),
     attachedFileCount: z.number().int().min(0).max(4).optional(),
@@ -106,9 +110,21 @@ export const aiIntakeLlmRawOutputSchema = z.object({
   extractedDraft: z.object({
     title: z.string().nullable(),
     category: intakeCategorySchema.nullable(),
+    categoryId: z
+      .string()
+      .nullable()
+      .describe(
+        "Optional suggested policy categoryId ONLY from the active list when the issue description is clear; otherwise null. Never invent IDs.",
+      ),
     priority: intakePrioritySchema.nullable(),
     description: z.string().nullable(),
     ward: z.string().nullable(),
+    taluka: z
+      .string()
+      .nullable()
+      .describe(
+        "Known district taluka ONLY if the citizen explicitly stated it in their message; otherwise null. Never guess from coordinates or wards.",
+      ),
     location: z.string().nullable(),
     landmark: z.string().nullable(),
     duration: z.string().nullable(),
@@ -151,9 +167,11 @@ export const aiIntakeLlmOutputSchema = z.object({
   extractedDraft: z.object({
     title: z.string().max(160).nullable(),
     category: intakeCategorySchema.nullable(),
+    categoryId: z.string().max(16).nullable(),
     priority: intakePrioritySchema.nullable(),
     description: z.string().max(2000).nullable(),
     ward: z.string().max(120).nullable(),
+    taluka: z.string().max(80).nullable(),
     location: z.string().max(240).nullable(),
     landmark: z.string().max(200).nullable(),
     duration: z.string().max(200).nullable(),
@@ -202,9 +220,11 @@ export function normalizeAiIntakeLlmOutput(raw: AiIntakeLlmRawOutput): AiIntakeL
     extractedDraft: {
       title: clampNullable(raw.extractedDraft?.title, 160),
       category: raw.extractedDraft?.category ?? null,
+      categoryId: clampNullable(raw.extractedDraft?.categoryId, 16),
       priority: raw.extractedDraft?.priority ?? null,
       description: clampNullable(raw.extractedDraft?.description, 2000),
       ward: clampNullable(raw.extractedDraft?.ward, 120),
+      taluka: clampNullable(raw.extractedDraft?.taluka, 80),
       location: clampNullable(raw.extractedDraft?.location, 240),
       landmark: clampNullable(raw.extractedDraft?.landmark, 200),
       duration: clampNullable(raw.extractedDraft?.duration, 200),

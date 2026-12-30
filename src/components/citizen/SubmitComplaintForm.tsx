@@ -31,6 +31,7 @@ import CurrentLocationInput, {
   type GeoCoordinates,
   type ResolvedLocationPayload,
 } from "@/components/ui/CurrentLocationInput";
+import type { PolicyOptionsPayload } from "@/backend/services/policyOptionsService";
 import LocationPreviewMap from "./LocationPreviewMap";
 import { EMERGENCY_NUMBER } from "@/backend/config/temporaryIntakePolicy";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
@@ -93,6 +94,7 @@ interface SubmitComplaintFormProps {
   draft: IntakeDraft;
   pendingSuggestions: PendingSuggestionsMap;
   policy: PolicyAssessment | null;
+  policyOptions: PolicyOptionsPayload;
   geoCoords: GeoCoordinates | null;
   files: SelectedEvidenceFile[];
   onFieldChange: <K extends IntakeFieldKey>(field: K, value: IntakeDraft[K]) => void;
@@ -146,6 +148,7 @@ export default function SubmitComplaintForm({
   draft,
   pendingSuggestions,
   policy,
+  policyOptions,
   geoCoords,
   files,
   onFieldChange,
@@ -342,9 +345,11 @@ export default function SubmitComplaintForm({
       const created = await createComplaintViaApi({
         title: draft.title,
         category: draft.category as ComplaintCategory,
+        categoryId: draft.categoryId || undefined,
         priority: draft.priority,
         description: draft.description,
         ward: finalWard,
+        taluka: draft.taluka || undefined,
         location: finalLocation,
         landmark: finalLandmark,
         coordinates: { lat: finalCoords.lat, lng: finalCoords.lng },
@@ -384,15 +389,31 @@ export default function SubmitComplaintForm({
     }
   };
 
+  const groupedPolicyCategories = policyOptions.categories.reduce<
+    Record<string, PolicyOptionsPayload["categories"]>
+  >((acc, item) => {
+    const group = item.category;
+    if (!acc[group]) acc[group] = [];
+    acc[group].push(item);
+    return acc;
+  }, {});
+
+  const getCategoryDisplayName = (categoryId: string): string => {
+    const matched = policyOptions.categories.find((c) => c.categoryId === categoryId);
+    return matched ? matched.subcategory : t("submit.policyCategoryPlaceholder");
+  };
+
   const renderSuggestion = (field: IntakeFieldKey) => {
     const val = pendingSuggestions[field];
     if (!val) return null;
     const display =
       field === "category"
         ? tCategory(val as ComplaintCategory)
-        : field === "priority"
-          ? tPriority(val as ComplaintPriority)
-          : val;
+        : field === "categoryId"
+          ? getCategoryDisplayName(val)
+          : field === "priority"
+            ? tPriority(val as ComplaintPriority)
+            : val;
     return (
       <SuggestionChip
         value={display}
@@ -505,25 +526,61 @@ export default function SubmitComplaintForm({
 
                   <div>
                     <FormField
-                      id="complaint-priority"
-                      label={t("submit.urgencyLabel")}
-                      hint={t("submit.urgencyHint")}
+                      id="complaint-policy-category"
+                      label={`${t("submit.policyCategoryLabel")} ${t("common.optional")}`}
+                      hint={t("submit.policyCategoryHint")}
                     >
                       <SelectInput
-                        id="complaint-priority"
-                        value={draft.priority}
-                        onChange={(e) =>
-                          onFieldChange("priority", e.target.value as ComplaintPriority)
-                        }
+                        id="complaint-policy-category"
+                        value={draft.categoryId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          onFieldChange("categoryId", nextId);
+                          const matched = policyOptions.categories.find(
+                            (c) => c.categoryId === nextId,
+                          );
+                          if (matched?.uiCategory) {
+                            onFieldChange("category", matched.uiCategory);
+                            clearFieldError("category");
+                          }
+                        }}
                       >
-                        <option value="Low">{t("submit.urgencyLow")}</option>
-                        <option value="Medium">{t("submit.urgencyMedium")}</option>
-                        <option value="High">{t("submit.urgencyHigh")}</option>
-                        <option value="Critical">{t("submit.urgencyCritical")}</option>
+                        <option value="">{t("submit.policyCategoryPlaceholder")}</option>
+                        {Object.entries(groupedPolicyCategories).map(([group, items]) => (
+                          <optgroup key={group} label={group}>
+                            {items.map((item) => (
+                              <option key={item.categoryId} value={item.categoryId}>
+                                {item.subcategory}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
                       </SelectInput>
                     </FormField>
-                    {renderSuggestion("priority")}
+                    {renderSuggestion("categoryId")}
                   </div>
+                </div>
+
+                <div>
+                  <FormField
+                    id="complaint-priority"
+                    label={t("submit.urgencyLabel")}
+                    hint={t("submit.urgencyHint")}
+                  >
+                    <SelectInput
+                      id="complaint-priority"
+                      value={draft.priority}
+                      onChange={(e) =>
+                        onFieldChange("priority", e.target.value as ComplaintPriority)
+                      }
+                    >
+                      <option value="Low">{t("submit.urgencyLow")}</option>
+                      <option value="Medium">{t("submit.urgencyMedium")}</option>
+                      <option value="High">{t("submit.urgencyHigh")}</option>
+                      <option value="Critical">{t("submit.urgencyCritical")}</option>
+                    </SelectInput>
+                  </FormField>
+                  {renderSuggestion("priority")}
                 </div>
 
                 <div>
@@ -601,6 +658,28 @@ export default function SubmitComplaintForm({
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <FormField
+                      id="complaint-taluka"
+                      label={`${t("submit.talukaLabel")} ${t("common.optional")}`}
+                      hint={t("submit.talukaHint")}
+                    >
+                      <SelectInput
+                        id="complaint-taluka"
+                        value={draft.taluka}
+                        onChange={(e) => onFieldChange("taluka", e.target.value)}
+                      >
+                        <option value="">{t("submit.talukaPlaceholder")}</option>
+                        {policyOptions.talukas.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    </FormField>
+                    {renderSuggestion("taluka")}
+                  </div>
+
+                  <div>
+                    <FormField
                       id="complaint-ward"
                       label={t("submit.wardLabel")}
                       required
@@ -624,18 +703,18 @@ export default function SubmitComplaintForm({
                     </FormField>
                     {renderSuggestion("ward")}
                   </div>
+                </div>
 
-                  <div>
-                    <FormField id="complaint-landmark" label={t("submit.landmarkLabel")}>
-                      <TextInput
-                        id="complaint-landmark"
-                        value={draft.landmark}
-                        onChange={(e) => onFieldChange("landmark", e.target.value)}
-                        placeholder={t("submit.landmarkPlaceholder")}
-                      />
-                    </FormField>
-                    {renderSuggestion("landmark")}
-                  </div>
+                <div>
+                  <FormField id="complaint-landmark" label={t("submit.landmarkLabel")}>
+                    <TextInput
+                      id="complaint-landmark"
+                      value={draft.landmark}
+                      onChange={(e) => onFieldChange("landmark", e.target.value)}
+                      placeholder={t("submit.landmarkPlaceholder")}
+                    />
+                  </FormField>
+                  {renderSuggestion("landmark")}
                 </div>
 
                 <div>

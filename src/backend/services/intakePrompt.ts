@@ -22,6 +22,8 @@ export function buildIntakeSystemPrompt(input: {
   emergencyDetected: boolean;
   locationAlreadyShared?: boolean;
   attachedFileCount?: number;
+  policyCategories?: ReadonlyArray<{ categoryId: string; category: string; subcategory: string }>;
+  knownTalukas?: readonly string[];
 }): string {
   const maxQ = input.maxQuestions ?? MAX_AI_QUESTIONS;
   const remaining = Math.max(0, maxQ - input.questionCount);
@@ -62,7 +64,13 @@ export function buildIntakeSystemPrompt(input: {
     ``,
     `ALLOWED VALUES:`,
     `- category: one of ${COMPLAINT_CATEGORIES.map((c) => `"${c}"`).join(", ")} (or null if unclear).`,
+    input.policyCategories?.length
+      ? `- categoryId: you MAY suggest ONE exact code from the active list below ONLY when the issue description is clear (else null). NEVER print internal codes like C001 inside assistantMessage or nextQuestion — always refer to issues by plain name. Active list: ${input.policyCategories.map((c) => `${c.categoryId}=${c.subcategory} (${c.category})`).join("; ")}.`
+      : `- categoryId: leave null (active policy list unavailable).`,
     `- ward: leave null unless the citizen explicitly typed a ward name (NEVER ask the citizen to select a ward).`,
+    input.knownTalukas?.length
+      ? `- taluka: one of ${input.knownTalukas.join(", ")} ONLY if the citizen explicitly mentioned that taluka name in their own message; otherwise null. NEVER guess a taluka.`
+      : `- taluka: leave null unless the citizen explicitly named a taluka.`,
     `- priority: "Low" | "Medium" | "High" | "Critical" (or null if unclear).`,
     `- Set confidence (0.0 to 1.0) honestly. If vague, mixed, or ambiguous, use < 0.65.`,
   ]
