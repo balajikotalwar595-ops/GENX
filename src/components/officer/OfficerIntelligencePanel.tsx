@@ -15,6 +15,10 @@ import {
 import Button from "@/components/ui/Button";
 import type { OfficerAiSuggestion } from "@/backend/services/officerSuggestionService";
 import { useI18n } from "@/i18n/provider";
+import {
+  localizePolicySubcategory,
+  localizeTaluka,
+} from "@/i18n/policyLabels";
 import { cn, formatDate } from "@/lib/format";
 
 export interface SerializedOfficerPolicyState {
@@ -202,8 +206,11 @@ export default function OfficerIntelligencePanel({
                 <dt className="font-medium text-fg-muted">{t("officerOps.intelCategoryTaluka")}</dt>
                 <dd className="mt-1 text-sm text-fg-secondary">
                   <span className="font-mono text-xs text-fg">{policyState.categoryId}</span>
+                  {localizePolicySubcategory(policyState.categoryId, "", locale)
+                    ? ` (${localizePolicySubcategory(policyState.categoryId, "", locale)})`
+                    : ""}
                   {" · "}
-                  <span>{policyState.taluka}</span>
+                  <span>{localizeTaluka(policyState.taluka, locale)}</span>
                 </dd>
               </div>
               <div>
@@ -385,6 +392,12 @@ export default function OfficerIntelligencePanel({
                     </span>
                     <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-secondary">
                       {sc.categoryId}
+                    </span>
+                    <span className="text-fg-secondary">
+                      {localizePolicySubcategory(sc.categoryId, sc.subcategory, locale)}
+                    </span>
+                    <span className="text-fg-muted">
+                      {localizeTaluka(sc.broadLocationTaluka, locale)}
                     </span>
                     <span className="text-fg-muted">{sc.status}</span>
                     {sc.masked && (

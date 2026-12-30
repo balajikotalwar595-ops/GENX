@@ -49,6 +49,11 @@ import {
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
 import type { Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/provider";
+import {
+  localizePolicyCategoryGroup,
+  localizePolicySubcategory,
+  localizeTaluka,
+} from "@/i18n/policyLabels";
 import { createComplaintViaApi, getTicketCode } from "@/lib/complaintStore";
 import { cn, formatFileSize } from "@/lib/format";
 import {
@@ -973,7 +978,9 @@ export default function AiIntakeAssistant({
 
   const getPolicyCategoryLabel = (categoryId: string): string => {
     const found = policyOptions.categories.find((c) => c.categoryId === categoryId);
-    return found ? found.subcategory : "";
+    return found
+      ? localizePolicySubcategory(found.categoryId, found.subcategory, siteLocale)
+      : "";
   };
 
   const draftSummaryFields: Array<{ key: IntakeFieldKey; label: string; value: string }> = [
@@ -996,7 +1003,7 @@ export default function AiIntakeAssistant({
     {
       key: "taluka",
       label: t("submit.talukaLabel"),
-      value: draft.taluka,
+      value: localizeTaluka(draft.taluka, siteLocale),
     },
     { key: "location", label: t("track.locationLabel"), value: draft.location },
   ];
@@ -1075,10 +1082,10 @@ export default function AiIntakeAssistant({
         >
           <option value="">{t("submit.policyCategoryPlaceholder")}</option>
           {Object.entries(grouped).map(([group, items]) => (
-            <optgroup key={group} label={group}>
+            <optgroup key={group} label={localizePolicyCategoryGroup(group, siteLocale)}>
               {items.map((item) => (
                 <option key={item.categoryId} value={item.categoryId}>
-                  {item.subcategory}
+                  {localizePolicySubcategory(item.categoryId, item.subcategory, siteLocale)}
                 </option>
               ))}
             </optgroup>
@@ -1097,7 +1104,7 @@ export default function AiIntakeAssistant({
           <option value="">{t("submit.talukaPlaceholder")}</option>
           {policyOptions.talukas.map((tal) => (
             <option key={tal} value={tal}>
-              {tal}
+              {localizeTaluka(tal, siteLocale)}
             </option>
           ))}
         </select>
@@ -1827,9 +1834,11 @@ export default function AiIntakeAssistant({
                       ? tCategory(raw as ComplaintCategory)
                       : key === "categoryId"
                         ? getPolicyCategoryLabel(raw) || t("submit.policyCategoryPlaceholder")
-                        : key === "priority"
-                          ? tPriority(raw as ComplaintPriority)
-                          : raw;
+                        : key === "taluka"
+                          ? localizeTaluka(raw, siteLocale)
+                          : key === "priority"
+                            ? tPriority(raw as ComplaintPriority)
+                            : raw;
                   const fieldLabel =
                     key === "categoryId"
                       ? t("submit.policyCategoryLabel")

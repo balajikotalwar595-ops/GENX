@@ -43,6 +43,11 @@ import {
 } from "@/lib/locationAuto";
 import { formatFileSize } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
+import {
+  localizePolicyCategoryGroup,
+  localizePolicySubcategory,
+  localizeTaluka,
+} from "@/i18n/policyLabels";
 import type {
   ComplaintCategory,
   ComplaintDetail,
@@ -158,7 +163,7 @@ export default function SubmitComplaintForm({
   onDismissSuggestion,
   onReset,
 }: SubmitComplaintFormProps) {
-  const { t, tCategory, tPriority } = useI18n();
+  const { locale, t, tCategory, tPriority } = useI18n();
   const { user } = useAuth();
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState<boolean>(false);
@@ -400,7 +405,9 @@ export default function SubmitComplaintForm({
 
   const getCategoryDisplayName = (categoryId: string): string => {
     const matched = policyOptions.categories.find((c) => c.categoryId === categoryId);
-    return matched ? matched.subcategory : t("submit.policyCategoryPlaceholder");
+    return matched
+      ? localizePolicySubcategory(matched.categoryId, matched.subcategory, locale)
+      : t("submit.policyCategoryPlaceholder");
   };
 
   const renderSuggestion = (field: IntakeFieldKey) => {
@@ -411,9 +418,11 @@ export default function SubmitComplaintForm({
         ? tCategory(val as ComplaintCategory)
         : field === "categoryId"
           ? getCategoryDisplayName(val)
-          : field === "priority"
-            ? tPriority(val as ComplaintPriority)
-            : val;
+          : field === "taluka"
+            ? localizeTaluka(val, locale)
+            : field === "priority"
+              ? tPriority(val as ComplaintPriority)
+              : val;
     return (
       <SuggestionChip
         value={display}
@@ -547,10 +556,17 @@ export default function SubmitComplaintForm({
                       >
                         <option value="">{t("submit.policyCategoryPlaceholder")}</option>
                         {Object.entries(groupedPolicyCategories).map(([group, items]) => (
-                          <optgroup key={group} label={group}>
+                          <optgroup
+                            key={group}
+                            label={localizePolicyCategoryGroup(group, locale)}
+                          >
                             {items.map((item) => (
                               <option key={item.categoryId} value={item.categoryId}>
-                                {item.subcategory}
+                                {localizePolicySubcategory(
+                                  item.categoryId,
+                                  item.subcategory,
+                                  locale,
+                                )}
                               </option>
                             ))}
                           </optgroup>
@@ -670,7 +686,7 @@ export default function SubmitComplaintForm({
                         <option value="">{t("submit.talukaPlaceholder")}</option>
                         {policyOptions.talukas.map((item) => (
                           <option key={item} value={item}>
-                            {item}
+                            {localizeTaluka(item, locale)}
                           </option>
                         ))}
                       </SelectInput>
