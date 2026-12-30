@@ -165,3 +165,25 @@ export function detectEmergencyKindsFromText(text: string): EmergencyKind[] {
   }
   return Array.from(found);
 }
+
+const SIMPLE_GREETING_RE =
+  /^(hi+|hello+|hey+|heyy+|hola|yo|sup|gm|good\s+(?:morning|afternoon|evening)|namaste|namaskar(?:am)?|pranam|ram\s+ram|jai\s+hind|how\s+are\s+you|what\s+can\s+you\s+do|help(?:\s+me)?|नमस्ते|नमस्कार(?:\s*जी)?|हॅलो|हेलो|हाय|हाई|प्रणाम|राम\s*राम|सुप्रभात|शुभ\s*सकाळ|कसे\s*आहात|कसा\s*आहेस|कशी\s*आहेस|कैसे\s*हो|कैसी\s*हो|मदत(?:\s*करा)?|मदद(?:\s*करो)?)$/iu;
+
+/**
+ * Detects pure greeting turns (e.g. "hi", "hello", "namaste", "नमस्कार")
+ * so greetings never trigger low-confidence or human-review warnings.
+ */
+export function isSimpleGreeting(text: string): boolean {
+  const cleaned = text
+    .trim()
+    .replace(/[.!?,।:;~…]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned.length > 40) return false;
+  if (detectEmergencyKindsFromText(cleaned).length > 0) return false;
+  return SIMPLE_GREETING_RE.test(cleaned);
+}
+
+export function isGreetingOnlyConversation(rawUserTexts: readonly string[]): boolean {
+  return rawUserTexts.length > 0 && rawUserTexts.every((text) => isSimpleGreeting(text));
+}

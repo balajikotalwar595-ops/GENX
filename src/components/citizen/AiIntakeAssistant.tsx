@@ -4,17 +4,21 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUp,
   Check,
   CheckCircle2,
   Edit3,
   FileEdit,
   LoaderCircle,
   Lock,
+  MapPin,
+  Mic,
+  Paperclip,
   PhoneCall,
   RotateCcw,
-  Send,
   ShieldAlert,
   Sparkles,
+  Square,
 } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
@@ -69,6 +73,7 @@ interface AiIntakeAssistantProps {
   onDismissSuggestion: (field: IntakeFieldKey) => void;
   onSwitchToManual: () => void;
   onStartOver: () => void;
+  archivedCount: number;
 }
 
 function makeMessageId(): string {
@@ -137,15 +142,21 @@ export default function AiIntakeAssistant({
   onDismissSuggestion,
   onSwitchToManual,
   onStartOver,
+  archivedCount,
 }: AiIntakeAssistantProps) {
   const { locale, t, tCategory, tPriority } = useI18n();
   const [input, setInput] = useState<string>("");
   const [streaming, setStreaming] = useState<boolean>(false);
   const [streamingText, setStreamingText] = useState<string>("");
+  const [stoppedNotice, setStoppedNotice] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<IntakeFieldKey | null>(null);
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
+  const [startOverConfirmOpen, setStartOverConfirmOpen] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef<boolean>(false);
+  const composingRef = useRef<boolean>(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endOfChatRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -153,6 +164,21 @@ export default function AiIntakeAssistant({
       abortRef.current?.abort();
     };
   }, []);
+
+  // Auto-grow composer textarea up to 5 lines without showing a resize handle.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const styles = window.getComputedStyle(el);
+    const lineHeight = Number.parseFloat(styles.lineHeight) || 22;
+    const paddingTop = Number.parseFloat(styles.paddingTop) || 0;
+    const paddingBottom = Number.parseFloat(styles.paddingBottom) || 0;
+    const maxHeight = Math.round(lineHeight * 5 + paddingTop + paddingBottom);
+    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [input]);
 
   useEffect(() => {
     endOfChatRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -180,9 +206,12 @@ export default function AiIntakeAssistant({
 
   const sendTurn = async (textToSend: string, baseMessages: IntakeChatMessage[], baseQuestionCount: number) => {
     const trimmed = textToSend.trim();
-    if (!trimmed || streaming) return;
+    // Synchronous ref guard prevents double sends on rapid Enter or quick-reply clicks.
+    if (!trimmed || inFlightRef.current || streaming) return;
+    inFlightRef.current = true;
 
     setErrorMsg(null);
+    setStoppedNotice(false);
     setInput("");
 
     // Immediate offline/client-side 112 safety net (server also enforces deterministically).
@@ -300,12 +329,25 @@ export default function AiIntakeAssistant({
         }
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setStreamingText("");
+        return;
+      }
       setErrorMsg(t("aiIntake.errUnavailable"));
       setStreamingText("");
     } finally {
+      inFlightRef.current = false;
       setStreaming(false);
     }
+  };
+
+  const handleStop = (): void => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    inFlightRef.current = false;
+    setStreaming(false);
+    setStreamingText("");
+    setStoppedNotice(true);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
@@ -488,9 +530,9 @@ export default function AiIntakeAssistant({
       {/* Progress step circles */}
       <section
         aria-label={t("aiIntake.progressAria")}
-        className="rounded-2xl border border-border-subtle bg-surface px-3 py-4 shadow-card sm:px-6"
+        className="rounded-2xl border border-border-subtle bg-surface px-2.5 py-3.5 shadow-card sm:px-6 sm:py-4"
       >
-        <ol className="flex items-start justify-between gap-1">
+        <ol className="flex items-start justify-between gap-0.5 sm:gap-1">
           {STEPS.map((step, index) => {
             const isSkipped =
               (step === "duration" || step === "impact") && skippedSteps.includes(step);
@@ -506,7 +548,7 @@ export default function AiIntakeAssistant({
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "absolute left-[-50%] right-[50%] top-4 h-0.5 -translate-y-1/2",
+                      "absolute left-[-50%] right-[50%] top-3.5 h-0.5 -translate-y-1/2 sm:top-4",
                       index <= activeStepIndex ? "bg-brand-500" : "bg-border-subtle",
                     )}
                   />
@@ -514,7 +556,7 @@ export default function AiIntakeAssistant({
                 <span
                   aria-current={isCurrent ? "step" : undefined}
                   className={cn(
-                    "relative z-10 flex h-8 w-8 items-center justify-center rounded-full border text-xs font-bold transition-colors",
+                    "relative z-10 flex h-7 w-7 items-center justify-center rounded-full border text-[11px] font-bold transition-colors sm:h-8 sm:w-8 sm:text-xs",
                     isCompleted
                       ? "border-brand-600 bg-brand-600 text-white"
                       : isCurrent
@@ -525,7 +567,7 @@ export default function AiIntakeAssistant({
                   )}
                 >
                   {isCompleted ? (
-                    <Check className="h-4 w-4" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
                   ) : isSkipped ? (
                     "–"
                   ) : (
@@ -534,7 +576,7 @@ export default function AiIntakeAssistant({
                 </span>
                 <span
                   className={cn(
-                    "mt-1.5 w-full truncate text-[11px] font-medium sm:text-xs",
+                    "mt-1.5 w-full truncate text-[10px] font-medium sm:text-xs",
                     isCurrent
                       ? "text-accent-text"
                       : isSkipped
@@ -571,7 +613,12 @@ export default function AiIntakeAssistant({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {archivedCount > 0 && (
+                <span className="inline-flex min-h-9 items-center rounded-full bg-surface-elevated px-2.5 text-[11px] font-medium text-fg-secondary">
+                  {t("aiIntake.archivedCountBadge", { count: archivedCount })}
+                </span>
+              )}
               {hasUserMessages && (
                 <button
                   type="button"
@@ -586,7 +633,7 @@ export default function AiIntakeAssistant({
               {(hasUserMessages || draftReady) && (
                 <button
                   type="button"
-                  onClick={onStartOver}
+                  onClick={() => setStartOverConfirmOpen(true)}
                   disabled={streaming}
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 text-xs font-medium text-fg-secondary hover:bg-surface-elevated hover:text-fg disabled:opacity-50"
                 >
@@ -681,15 +728,32 @@ export default function AiIntakeAssistant({
               <div className="flex justify-start" aria-live="polite">
                 <div className="max-w-[92%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
                   {streamingText ? (
-                    <p className="whitespace-pre-line">{streamingText}</p>
+                    <div className="space-y-1.5">
+                      <p className="whitespace-pre-line">{streamingText}</p>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-fg-muted">
+                        <LoaderCircle className="h-3 w-3 animate-spin text-accent-text" aria-hidden="true" />
+                        {t("aiIntake.thinking")}
+                      </span>
+                    </div>
                   ) : (
                     <span className="inline-flex items-center gap-2 text-xs text-fg-muted">
                       <LoaderCircle className="h-4 w-4 animate-spin text-accent-text" aria-hidden="true" />
-                      {t("aiIntake.thinking")}
+                      <span>{t("aiIntake.thinking")}</span>
+                      <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent-text [animation-delay:-0.3s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent-text [animation-delay:-0.15s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent-text" />
+                      </span>
                     </span>
                   )}
                 </div>
               </div>
+            )}
+
+            {stoppedNotice && !streaming && (
+              <p className="text-center text-xs text-fg-muted" aria-live="polite">
+                {t("aiIntake.stoppedNotice")}
+              </p>
             )}
 
             {/* API error / unconfigured fallback */}
@@ -758,43 +822,92 @@ export default function AiIntakeAssistant({
             </div>
           )}
 
-          {/* Free-text composer */}
-          <form
-            onSubmit={handleSubmit}
-            className="border-t border-border-subtle p-3.5 sm:p-4"
-          >
-            <div className="flex items-end gap-2">
+          {/* Unified single rounded composer box (no resize handle, no double focus border) */}
+          <form onSubmit={handleSubmit} className="border-t border-border-subtle p-3 sm:p-4">
+            <div className="overflow-hidden rounded-2xl border border-border-subtle bg-surface-elevated transition-colors focus-within:border-brand-500 focus-within:bg-surface focus-within:ring-2 focus-within:ring-brand-500/20">
               <label htmlFor="ai-intake-input" className="sr-only">
                 {t("aiIntake.inputPlaceholder")}
               </label>
               <textarea
+                ref={textareaRef}
                 id="ai-intake-input"
                 rows={1}
                 value={input}
                 maxLength={1500}
                 disabled={streaming}
                 onChange={(e) => setInput(e.target.value)}
+                onCompositionStart={() => {
+                  composingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  composingRef.current = false;
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
+                    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+                      return;
+                    }
                     e.preventDefault();
                     void sendTurn(input, messages, questionCount);
                   }
                 }}
                 placeholder={t("aiIntake.inputPlaceholder")}
-                className="min-h-11 max-h-32 flex-1 resize-y rounded-xl border border-border-subtle bg-surface-elevated px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-muted focus:border-brand-500 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:opacity-60"
+                className="block w-full resize-none border-0 bg-transparent px-4 pb-2 pt-3 text-sm leading-5 text-fg placeholder:text-fg-muted focus:outline-none focus:ring-0 focus-visible:outline-none disabled:opacity-60"
               />
-              <button
-                type="submit"
-                disabled={streaming || !input.trim()}
-                aria-label={t("aiIntake.sendBtn")}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
+
+              <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+                <div className="flex min-w-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled
+                    aria-label={t("aiIntake.attachComingSoon")}
+                    title={t("aiIntake.attachComingSoon")}
+                    className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full text-fg-muted/60 transition-colors"
+                  >
+                    <Paperclip className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    aria-label={t("aiIntake.locationComingSoon")}
+                    title={t("aiIntake.locationComingSoon")}
+                    className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full text-fg-muted/60 transition-colors"
+                  >
+                    <MapPin className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    aria-label={t("aiIntake.micComingSoon")}
+                    title={t("aiIntake.micComingSoon")}
+                    className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full text-fg-muted/60 transition-colors"
+                  >
+                    <Mic className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
                 {streaming ? (
-                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    aria-label={t("aiIntake.stopBtn")}
+                    title={t("aiIntake.stopBtn")}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-danger-solid text-white transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger-solid"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  </button>
                 ) : (
-                  <Send className="h-4 w-4" aria-hidden="true" />
+                  <button
+                    type="submit"
+                    disabled={!input.trim()}
+                    aria-label={t("aiIntake.sendBtn")}
+                    title={t("aiIntake.sendBtn")}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:bg-border-strong disabled:text-fg-muted"
+                  >
+                    <ArrowUp className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                  </button>
                 )}
-              </button>
+              </div>
             </div>
             <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-fg-muted">
               <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
@@ -896,6 +1009,34 @@ export default function AiIntakeAssistant({
           </section>
         </aside>
       </div>
+
+      <Dialog
+        open={startOverConfirmOpen}
+        onClose={() => setStartOverConfirmOpen(false)}
+        title={t("aiIntake.startOverDialogTitle")}
+        description={t("aiIntake.startOverDialogDesc")}
+      >
+        <div className="space-y-4 text-sm text-fg-secondary">
+          <p className="leading-relaxed">{t("aiIntake.startOverDialogBody")}</p>
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <Button variant="secondary" onClick={() => setStartOverConfirmOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setStartOverConfirmOpen(false);
+                setErrorMsg(null);
+                setStoppedNotice(false);
+                setInput("");
+                onStartOver();
+              }}
+            >
+              {t("aiIntake.startOverConfirmBtn")}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog
         open={confirmOpen}

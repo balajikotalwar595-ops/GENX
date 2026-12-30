@@ -5,6 +5,7 @@ import {
   SENSITIVE_RULES,
   detectEmergencyKindsFromText,
   EMERGENCY_RULES,
+  isGreetingOnlyConversation,
 } from "@/backend/config/temporaryIntakePolicy";
 import type { Locale } from "@/i18n/config";
 import type { ComplaintPriority } from "@/types/dashboard";
@@ -78,6 +79,21 @@ export function evaluateIntakePolicy(input: {
   aiUnavailable?: boolean;
 }): PolicyAssessment {
   const base = evaluateEmergencyOnly(input.rawUserTexts, input.locale);
+  const greetingOnly = isGreetingOnlyConversation(input.rawUserTexts);
+
+  // Pure greetings like "hi", "hello", or "नमस्कार" must never flag human review.
+  if (greetingOnly && !base.emergency && base.reviewReasons.length === 0) {
+    return {
+      emergency: false,
+      emergencyCategories: [],
+      emergencyMessage: null,
+      needsHumanReview: false,
+      reviewReasons: [],
+      minimumPriority: null,
+      canRejectOrClose: false,
+    };
+  }
+
   const reasons = new Set<PolicyReasonCode>(base.reviewReasons);
   let minimumPriority: ComplaintPriority | null = base.minimumPriority;
 

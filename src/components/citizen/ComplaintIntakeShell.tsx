@@ -41,6 +41,21 @@ interface SharedDraftState {
   pendingSuggestions: PendingSuggestionsMap;
 }
 
+export interface LocalArchivedChat {
+  id: string;
+  title: string;
+  createdAt: string;
+  messages: IntakeChatMessage[];
+  draft: IntakeDraft;
+  manualFields: ManualFieldsMap;
+  activeStep: IntakeStep;
+  skippedSteps: Array<"duration" | "impact">;
+  questionCount: number;
+  draftReady: boolean;
+  policy: PolicyAssessment | null;
+  confidence: number | null;
+}
+
 function createInitialSharedState(): SharedDraftState {
   return {
     draft: createInitialDraft(),
@@ -68,6 +83,8 @@ export default function ComplaintIntakeShell() {
   const [draftReady, setDraftReady] = useState<boolean>(false);
   const [policy, setPolicy] = useState<PolicyAssessment | null>(null);
   const [confidence, setConfidence] = useState<number | null>(null);
+  // Temporary in-memory chat archive for Part 1 (replaced by PostgreSQL in Part 3).
+  const [archivedSessions, setArchivedSessions] = useState<LocalArchivedChat[]>([]);
 
   const handleManualFieldChange = useCallback(
     <K extends IntakeFieldKey>(field: K, value: IntakeDraft[K]) => {
@@ -176,6 +193,29 @@ export default function ComplaintIntakeShell() {
   }, []);
 
   const resetConversationOnly = useCallback(() => {
+    const firstUser = messages.find((m) => m.role === "user")?.content?.trim() ?? "";
+    const hasContent =
+      messages.length > 0 ||
+      Boolean(shared.draft.title.trim() || shared.draft.description.trim() || shared.draft.location.trim());
+
+    if (hasContent) {
+      const archiveEntry: LocalArchivedChat = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: (shared.draft.title.trim() || firstUser || "Previous chat").slice(0, 80),
+        createdAt: new Date().toISOString(),
+        messages,
+        draft: shared.draft,
+        manualFields: shared.manualFields,
+        activeStep,
+        skippedSteps,
+        questionCount,
+        draftReady,
+        policy,
+        confidence,
+      };
+      setArchivedSessions((prev) => [archiveEntry, ...prev].slice(0, 20));
+    }
+
     setMessages([]);
     setActiveStep("issue");
     setSkippedSteps([]);
@@ -183,11 +223,18 @@ export default function ComplaintIntakeShell() {
     setDraftReady(false);
     setPolicy(null);
     setConfidence(null);
-    setShared((prev) => ({
-      ...prev,
-      pendingSuggestions: {},
-    }));
-  }, []);
+    setShared(createInitialSharedState());
+  }, [
+    activeStep,
+    confidence,
+    draftReady,
+    messages,
+    policy,
+    questionCount,
+    shared.draft,
+    shared.manualFields,
+    skippedSteps,
+  ]);
 
   return (
     <div className="space-y-5">
@@ -259,6 +306,7 @@ export default function ComplaintIntakeShell() {
             onDismissSuggestion={dismissSuggestion}
             onSwitchToManual={() => setMode("manual")}
             onStartOver={resetConversationOnly}
+            archivedCount={archivedSessions.length}
           />
         </div>
       ) : (

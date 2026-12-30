@@ -764,6 +764,16 @@
     "confirmDialogTitle": "Draft reviewed (not saved)",
     "confirmDialogDesc": "No database is connected in this preview phase.",
     "confirmDialogBody": "Thank you for reviewing your draft. Because the backend database is not connected yet, this complaint was NOT saved and no ticket ID was generated. You can open the full manual form to keep editing or attach local preview files.",
-    "continueEditing": "Continue Editing"
+    "continueEditing": "Continue Editing",
+    "stopBtn": "Stop response",
+    "stoppedNotice": "Response stopped.",
+    "attachComingSoon": "Attach photos (available in Part 2)",
+    "locationComingSoon": "Add location (available in Part 2)",
+    "micComingSoon": "Voice input (available in Part 4)",
+    "startOverDialogTitle": "Start a new chat?",
+    "startOverDialogDesc": "Your current conversation will be kept in session history.",
+    "startOverDialogBody": "Starting over clears the active draft and begins a fresh chat. Your previous chat is kept in browser session history for now (database history arrives in Part 3).",
+    "startOverConfirmBtn": "Start New Chat",
+    "archivedCountBadge": "Saved in history: {count}"
   }
 }
