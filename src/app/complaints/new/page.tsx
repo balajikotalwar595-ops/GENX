@@ -4,7 +4,7 @@ import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
 import MockDataBanner from "@/components/ui/MockDataBanner";
 import LocalizedLinkButton from "@/components/ui/LocalizedLinkButton";
-import SubmitComplaintForm from "@/components/citizen/SubmitComplaintForm";
+import ComplaintIntakeShell from "@/components/citizen/ComplaintIntakeShell";
 
 export const metadata: Metadata = {
   title: "Submit a Complaint",
@@ -31,7 +31,7 @@ export default function SubmitComplaintPage() {
 
         <MockDataBanner titleKey="common.uiPreviewOnly" messageKey="common.bannerSubmit" />
 
-        <SubmitComplaintForm />
+        <ComplaintIntakeShell />
       </div>
     </DashboardShell>
   );

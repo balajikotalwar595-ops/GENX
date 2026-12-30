@@ -172,7 +172,8 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Restore pointer hand cursor on interactive controls (Tailwind v4 sets default cursor on buttons) */
+/* Restore pointer hand cursor on interactive controls (Tailwind v4 sets default cursor on buttons)
+   and keep :focus-visible inside @layer base so utilities like focus-visible:outline-none work. */
 @layer base {
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
@@ -192,11 +193,11 @@ body {
   select:disabled {
     cursor: not-allowed;
   }
-}
 
-:focus-visible {
-  outline: 2px solid var(--color-brand-500);
-  outline-offset: 2px;
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
 }
 
 ::-webkit-scrollbar {

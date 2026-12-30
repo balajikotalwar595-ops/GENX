@@ -1,0 +1,413 @@
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { Output, streamText } from "ai";
+import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
+import {
+  INTAKE_LIMITS,
+  MAX_AI_QUESTIONS,
+  isGreetingOnlyConversation,
+} from "@/backend/config/temporaryIntakePolicy";
+import { redactPiiForLlm } from "@/backend/security/piiRedactor";
+import { checkRateLimit, getClientIp } from "@/backend/security/rateLimit";
+import {
+  applyPriorityFloor,
+  evaluateEmergencyOnly,
+  evaluateIntakePolicy,
+} from "@/backend/services/intakePolicyGate";
+import { buildIntakeSystemPrompt, buildUntrustedMessages } from "@/backend/services/intakePrompt";
+import { buildRequestLocationToolEvent } from "@/backend/services/intakeTools";
+import { aiIntakeLlmOutputSchema, intakeChatRequestSchema } from "@/backend/validators/intake";
+import { WARD_OPTIONS } from "@/data/dashboard";
+import type { AiTurnPayload, IntakeStreamEvent, PartialIntakeDraft } from "@/types/intake";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+function encodeNdjson(event: IntakeStreamEvent): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(event)}\n`);
+}
+
+function emptyPolicy() {
+  return {
+    emergency: false,
+    emergencyCategories: [],
+    emergencyMessage: null,
+    needsHumanReview: false,
+    reviewReasons: [],
+    minimumPriority: null,
+    canRejectOrClose: false as const,
+  };
+}
+
+const WARD_MATCH_TOKENS: Record<string, readonly string[]> = {
+  "Ward 3 – Civil Lines": ["ward 3", "civil lines", "वार्ड 3", "सिव्हिल लाइन्स", "सिविल लाइन्स"],
+  "Ward 5 – Shivaji Nagar": ["ward 5", "shivaji nagar", "वार्ड 5", "शिवाजी नगर"],
+  "Ward 7 – Lakeview": ["ward 7", "lakeview", "lake view", "वार्ड 7", "लेकव्ह्यू", "लेकव्यू"],
+  "Ward 9 – Station Road": ["ward 9", "station road", "वार्ड 9", "स्टेशन रोड"],
+  "Ward 12 – Sector 12": ["ward 12", "sector 12", "वार्ड 12", "सेक्टर 12"],
+  "Ward 14 – MG Road": ["ward 14", "mg road", "m.g. road", "वार्ड 14", "एमजी रोड"],
+};
+
+function isWardMentionedByCitizen(ward: string, rawUserTexts: readonly string[]): boolean {
+  const tokens = WARD_MATCH_TOKENS[ward];
+  if (!tokens) return false;
+  const combined = rawUserTexts.join(" ").toLowerCase();
+  return tokens.some((tok) => combined.includes(tok));
+}
+
+function filterAllowedQuickReplies(replies: string[]): string[] {
+  const allowedWards = new Set<string>(WARD_OPTIONS as readonly string[]);
+  const wardLikeRe = /\b(ward\s*\d+|वार्ड\s*\d+)\b/i;
+  return replies
+    .map((r) => r.trim())
+    .filter((r) => {
+      if (!r) return false;
+      if (wardLikeRe.test(r)) {
+        return allowedWards.has(r);
+      }
+      return true;
+    })
+    .slice(0, INTAKE_LIMITS.maxQuickReplies);
+}
+
+function cleanExtractedDraft(
+  raw: {
+    title: string | null;
+    category: string | null;
+    priority: "Low" | "Medium" | "High" | "Critical" | null;
+    description: string | null;
+    ward: string | null;
+    location: string | null;
+    landmark: string | null;
+    duration: string | null;
+    impact: string | null;
+  },
+  minimumPriority: "Low" | "Medium" | "High" | "Critical" | null,
+  rawUserTexts: readonly string[],
+): PartialIntakeDraft {
+  const draft: PartialIntakeDraft = {};
+  if (raw.title?.trim()) draft.title = raw.title.trim().slice(0, 160);
+  if (raw.category) draft.category = raw.category;
+  if (raw.priority) {
+    draft.priority = applyPriorityFloor(raw.priority, minimumPriority);
+  } else if (minimumPriority) {
+    draft.priority = minimumPriority;
+  }
+  if (raw.description?.trim()) draft.description = raw.description.trim().slice(0, 2000);
+  // Anti-hallucination guard: only fill ward if it is in WARD_OPTIONS AND mentioned by citizen.
+  if (
+    raw.ward &&
+    (WARD_OPTIONS as readonly string[]).includes(raw.ward) &&
+    isWardMentionedByCitizen(raw.ward, rawUserTexts)
+  ) {
+    draft.ward = raw.ward;
+  }
+  if (raw.location?.trim()) draft.location = raw.location.trim().slice(0, 240);
+  if (raw.landmark?.trim()) draft.landmark = raw.landmark.trim().slice(0, 200);
+  if (raw.duration?.trim()) draft.duration = raw.duration.trim().slice(0, 200);
+  if (raw.impact?.trim()) draft.impact = raw.impact.trim().slice(0, 400);
+  return draft;
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const clientIp = getClientIp(request);
+  const rate = checkRateLimit("intake-chat", clientIp);
+
+  if (!rate.allowed) {
+    const errorEvent: IntakeStreamEvent = {
+      type: "error",
+      errorCode: "rate_limited",
+      message: "Too many AI requests. Please wait a moment or continue in Fill Manually mode.",
+      fallbackToManual: true,
+      policy: emptyPolicy(),
+    };
+    return new Response(JSON.stringify(errorEvent), {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Retry-After": String(rate.retryAfterSeconds),
+        "X-RateLimit-Limit": String(rate.limit),
+        "X-RateLimit-Remaining": "0",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  // TODO: Replace placeholder with verified Firebase Admin ID token / session check.
+  await resolveOptionalAuth(request);
+
+  let rawBodyText: string;
+  try {
+    rawBodyText = await request.text();
+  } catch {
+    return Response.json(
+      {
+        type: "error",
+        errorCode: "invalid_request",
+        message: "Unable to read request body.",
+        fallbackToManual: true,
+        policy: emptyPolicy(),
+      } satisfies IntakeStreamEvent,
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  if (Buffer.byteLength(rawBodyText, "utf8") > INTAKE_LIMITS.maxBodyBytes) {
+    return Response.json(
+      {
+        type: "error",
+        errorCode: "invalid_request",
+        message: "Request payload exceeds the allowed size limit.",
+        fallbackToManual: true,
+        policy: emptyPolicy(),
+      } satisfies IntakeStreamEvent,
+      { status: 413, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawBodyText);
+  } catch {
+    return Response.json(
+      {
+        type: "error",
+        errorCode: "invalid_request",
+        message: "Invalid JSON payload.",
+        fallbackToManual: true,
+        policy: emptyPolicy(),
+      } satisfies IntakeStreamEvent,
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const validated = intakeChatRequestSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    return Response.json(
+      {
+        type: "error",
+        errorCode: "invalid_request",
+        message: "Request validation failed. Please review your message and try again.",
+        fallbackToManual: true,
+        policy: emptyPolicy(),
+      } satisfies IntakeStreamEvent,
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const {
+    locale,
+    messages,
+    currentDraft,
+    manualFields,
+    questionCount,
+    locationAlreadyShared,
+    attachedFileCount,
+  } = validated.data;
+
+  // Run deterministic emergency & sensitive checks BEFORE calling the LLM.
+  // Raw citizen text is evaluated in memory only and never logged.
+  const rawUserTexts = messages.filter((m) => m.role === "user").map((m) => m.content);
+  const preCheckPolicy = evaluateEmergencyOnly(rawUserTexts, locale);
+
+  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
+  const modelName = process.env.GEMINI_MODEL?.trim();
+
+  if (!apiKey || !modelName) {
+    const unavailablePolicy = evaluateIntakePolicy({
+      rawUserTexts,
+      locale,
+      aiUnavailable: true,
+    });
+    return Response.json(
+      {
+        type: "error",
+        errorCode: "ai_not_configured",
+        message: "AI assistant is not configured on this server. Please continue in Fill Manually mode.",
+        fallbackToManual: true,
+        policy: unavailablePolicy,
+      } satisfies IntakeStreamEvent,
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-RateLimit-Limit": String(rate.limit),
+          "X-RateLimit-Remaining": String(rate.remaining),
+        },
+      },
+    );
+  }
+
+  // Redact phone numbers, emails, Aadhaar-like IDs, and decimal coordinates before sending to Gemini.
+  const redactedMessages = messages.map((m) =>
+    m.role === "user" ? { role: m.role, content: redactPiiForLlm(m.content) } : m,
+  );
+
+  const sanitizedDraft = currentDraft
+    ? Object.fromEntries(
+        Object.entries(currentDraft).map(([k, v]) => [k, typeof v === "string" ? redactPiiForLlm(v) : v]),
+      )
+    : undefined;
+
+  const google = createGoogleGenerativeAI({ apiKey });
+  const systemPrompt = buildIntakeSystemPrompt({
+    locale,
+    questionCount,
+    maxQuestions: MAX_AI_QUESTIONS,
+    currentDraft: sanitizedDraft,
+    manualFields,
+    emergencyDetected: preCheckPolicy.emergency,
+    locationAlreadyShared: Boolean(locationAlreadyShared || currentDraft?.location?.trim()),
+    attachedFileCount: attachedFileCount ?? 0,
+  });
+  const llmMessages = buildUntrustedMessages(redactedMessages);
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        // Send deterministic emergency / sensitivity policy immediately before model latency.
+        if (preCheckPolicy.emergency || preCheckPolicy.needsHumanReview) {
+          controller.enqueue(encodeNdjson({ type: "policy", policy: preCheckPolicy }));
+        }
+
+        const result = streamText({
+          model: google(modelName),
+          system: systemPrompt,
+          messages: llmMessages,
+          output: Output.object({ schema: aiIntakeLlmOutputSchema }),
+          temperature: 0.2,
+          maxOutputTokens: 900,
+          abortSignal: request.signal,
+        });
+
+        let lastSnapshot = "";
+        for await (const partial of result.partialOutputStream) {
+          if (!partial || typeof partial !== "object") continue;
+          const partialEvent: IntakeStreamEvent = {
+            type: "partial",
+            assistantMessage:
+              typeof partial.assistantMessage === "string" ? partial.assistantMessage : undefined,
+            nextQuestion:
+              typeof partial.nextQuestion === "string" || partial.nextQuestion === null
+                ? partial.nextQuestion
+                : undefined,
+            quickReplies: Array.isArray(partial.quickReplies)
+              ? partial.quickReplies
+                  .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+                  .slice(0, INTAKE_LIMITS.maxQuickReplies)
+              : undefined,
+            activeStep: partial.activeStep,
+          };
+          const serialized = JSON.stringify(partialEvent);
+          if (serialized !== lastSnapshot) {
+            lastSnapshot = serialized;
+            controller.enqueue(encodeNdjson(partialEvent));
+          }
+        }
+
+        const rawOutput = await result.output;
+        const validatedOutput = aiIntakeLlmOutputSchema.safeParse(rawOutput);
+        if (!validatedOutput.success) {
+          const fallbackPolicy = evaluateIntakePolicy({
+            rawUserTexts,
+            locale,
+            aiUnavailable: true,
+          });
+          controller.enqueue(
+            encodeNdjson({
+              type: "error",
+              errorCode: "ai_unavailable",
+              message: "Received an invalid AI response. Please continue in Fill Manually mode.",
+              fallbackToManual: true,
+              policy: fallbackPolicy,
+            }),
+          );
+          return;
+        }
+
+        const output = validatedOutput.data;
+        const policy = evaluateIntakePolicy({
+          rawUserTexts,
+          locale,
+          confidence: output.confidence,
+          llmFlaggedSensitive: output.suggestedSensitivity,
+        });
+
+        // Enforce maximum 4 questions hard limit server-side regardless of model output.
+        const reachedLimit = questionCount >= MAX_AI_QUESTIONS;
+        const readyForDraft = reachedLimit || output.readyForDraft || !output.nextQuestion;
+        const shouldRequestLocation =
+          Boolean(output.requestLocation) &&
+          !locationAlreadyShared &&
+          !currentDraft?.location?.trim() &&
+          !output.extractedDraft.location?.trim();
+
+        if (shouldRequestLocation) {
+          controller.enqueue(
+            encodeNdjson(buildRequestLocationToolEvent(output.requestLocationReason)),
+          );
+        }
+
+        const greetingOnly = isGreetingOnlyConversation(rawUserTexts);
+        const filteredReplies =
+          readyForDraft || greetingOnly || policy.emergency
+            ? []
+            : filterAllowedQuickReplies(output.quickReplies);
+
+        const normalizedPayload: AiTurnPayload = {
+          assistantMessage: output.assistantMessage.trim(),
+          nextQuestion: readyForDraft ? null : (output.nextQuestion?.trim() ?? null),
+          activeStep: readyForDraft ? "review" : output.activeStep,
+          skippedSteps: Array.from(new Set(output.skippedSteps)),
+          quickReplies: filteredReplies,
+          readyForDraft,
+          extractedDraft: cleanExtractedDraft(
+            output.extractedDraft,
+            policy.minimumPriority,
+            rawUserTexts,
+          ),
+          confidence: output.confidence,
+          reasoningSummary: output.reasoningSummary.trim(),
+          requestLocation: shouldRequestLocation,
+          requestLocationReason: shouldRequestLocation ? output.requestLocationReason : null,
+        };
+
+        controller.enqueue(
+          encodeNdjson({
+            type: "done",
+            data: normalizedPayload,
+            policy,
+            authTodo: true,
+          }),
+        );
+      } catch {
+        const fallbackPolicy = evaluateIntakePolicy({
+          rawUserTexts,
+          locale,
+          aiUnavailable: true,
+        });
+        controller.enqueue(
+          encodeNdjson({
+            type: "error",
+            errorCode: "ai_unavailable",
+            message: "AI assistant is temporarily unavailable. Please continue in Fill Manually mode.",
+            fallbackToManual: true,
+            policy: fallbackPolicy,
+          }),
+        );
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      "X-Content-Type-Options": "nosniff",
+      "X-RateLimit-Limit": String(rate.limit),
+      "X-RateLimit-Remaining": String(rate.remaining),
+    },
+  });
+}
