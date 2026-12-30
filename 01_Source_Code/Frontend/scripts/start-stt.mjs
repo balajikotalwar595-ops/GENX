@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-const repoRoot = process.cwd();
-const sttDir = path.join(repoRoot, "stt-server");
+const frontendDir = process.cwd();
+const sttDir = path.resolve(frontendDir, "..", "Backend", "stt-server");
 const isWin = process.platform === "win32";
 const venvPython = isWin
   ? path.join(sttDir, ".venv", "Scripts", "python.exe")
@@ -18,8 +18,8 @@ if (!fs.existsSync(venvPython)) {
       "[stt] Voice transcription (STT) will stay disabled while the web app runs.",
       "[stt] To enable local Whisper STT, run:",
       isWin
-        ? "[stt]   python -m venv stt-server\\.venv && stt-server\\.venv\\Scripts\\pip install -r stt-server\\requirements.txt"
-        : "[stt]   python3 -m venv stt-server/.venv && stt-server/.venv/bin/pip install -r stt-server/requirements.txt",
+        ? "[stt]   python -m venv ..\\Backend\\stt-server\\.venv && ..\\Backend\\stt-server\\.venv\\Scripts\\pip install -r ..\\Backend\\stt-server\\requirements.txt"
+        : "[stt]   python3 -m venv ../Backend/stt-server/.venv && ../Backend/stt-server/.venv/bin/pip install -r ../Backend/stt-server/requirements.txt",
       "",
     ].join("\n"),
   );

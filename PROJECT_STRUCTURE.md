@@ -1,116 +1,58 @@
 # NEXTCIV — Project Structure
 
-NEXTCIV is a Next.js App Router + TypeScript + Tailwind CSS v4 frontend for the **Community Impact Intelligence Platform**, organized for independent Citizen and Officer Portal development and future full-stack backend integration.
-
----
-
-## Top-Level Layout
+NEXTCIV uses the HackFusion submission directory layout while keeping the entire Next.js full-stack application intact inside `01_Source_Code/Frontend/` so all imports, Prisma paths, CSV loaders, and tests work with zero duplication.
 
 ```text
 NEXTCIV/
-├── AGENTS.md                 # Framework-specific Next.js 16 guidance for coding agents
-├── PROJECT_STRUCTURE.md      # Architecture & directory ownership guide (this file)
-├── README.md                 # Repository entry README
-├── package.json              # Scripts and dependencies
-├── package-lock.json         # Deterministic dependency lockfile
-├── postcss.config.json       # PostCSS configuration (@tailwindcss/postcss)
-├── tsconfig.json             # TypeScript config (strict: true, @/* -> ./src/*)
-├── public/                   # Reserved for static public assets (images, icons, manifest) when added
-└── src/
-    ├── app/                  # Next.js App Router pages, layouts, global CSS, and future api/ routes
-    ├── backend/              # Future server-side backend modules (placeholders only right now)
-    ├── components/           # Modular React UI components split by domain and reusability
-    ├── data/                 # Static prototype/mock datasets (never duplicated in a separate content/ dir)
-    ├── fonts/                # Local font assets & next/font/local setup instructions
-    ├── i18n/                 # Three-language localization (en, hi, mr)
-    ├── lib/                  # Pure frontend utilities (deterministic date, file size, class joining)
-    └── types/                # Shared TypeScript domain interfaces and union types
+├── .github/workflows/ci.yml          # GitHub Actions CI (working-directory: 01_Source_Code/Frontend)
+├── .gitignore                        # Ignores secrets, build caches, generated Prisma client & STT .venv
+├── README.md                         # Repository entry README linking every submission folder
+├── PROJECT_STRUCTURE.md              # Architecture & directory ownership guide (this file)
+├── 01_Source_Code/
+│   ├── Frontend/                     # Single Next.js 16 App Router full-stack project
+│   │   ├── .env.example              # Placeholder env variable template (never commit .env/.env.local)
+│   │   ├── AGENTS.md                 # Next.js 16 generated guidance
+│   │   ├── next.config.ts            # Security headers & Next.js config
+│   │   ├── package.json              # Scripts (dev launches web + ../Backend/stt-server)
+│   │   ├── package-lock.json         # Deterministic dependency lockfile
+│   │   ├── postcss.config.json       # PostCSS (@tailwindcss/postcss)
+│   │   ├── prisma7.config.ts         # Prisma 7 CLI config (schema: prisma/schema.prisma)
+│   │   ├── skills-lock.json          # Agent skill lockfile
+│   │   ├── tsconfig.json             # TypeScript config (strict: true, @/* -> ./src/*)
+│   │   ├── vitest.config.ts          # Vitest config (@ -> ./src, tests/**/*.test.ts)
+│   │   ├── data/                     # Versioned policy & history CSV datasets (V1–V4, invalid_V3)
+│   │   ├── prisma/                   # schema.prisma + 10 additive PostgreSQL/pgvector migrations
+│   │   ├── public/                   # Static assets (maplibre-gl-worker.js)
+│   │   ├── scripts/                  # load-policy.mjs, embed-grievance-history.mjs, start-stt.mjs
+│   │   ├── tests/                    # security.test.ts, officer-assistant.test.ts (19 tests)
+│   │   └── src/
+│   │       ├── app/                  # Citizen & Officer App Router pages + api/ route handlers
+│   │       ├── backend/              # auth, config, database, observability, security, services, validators
+│   │       ├── components/           # auth, citizen, dashboard, officer, theme, ui
+│   │       ├── data/                 # Static UI seed/navigation definitions
+│   │       ├── fonts/                # Font notes & setup
+│   │       ├── i18n/                 # en / hi / mr dictionaries with key parity (1036 keys each)
+│   │       ├── lib/                  # Shared formatting, MapLibre style, Firebase client, stores
+│   │       ├── proxy.ts              # Route protection middleware
+│   │       └── types/                # Shared TypeScript interfaces
+│   ├── Backend/
+│   │   └── stt-server/               # Optional local FastAPI + faster-whisper STT (127.0.0.1:8001)
+│   └── Database/
+│       └── README.md                 # Explains why prisma/ & data/ reside inside Frontend/
+├── 02_Documentation/                 # Capabilities map, incomplete features, env variable reference
+├── 03_Demo/                          # 3-scenario demo guide + Screenshots/ placeholder
+├── 04_Test_Cases/                    # Automated Vitest matrix + manual verification cases
+├── 05_Presentation/                  # Presentation deck placeholder & outline
+├── 06_Setup_Instructions/            # Step-by-step setup & run commands
+└── Other_Files/
+    └── README.md                     # Single-project layout notes & ignored artifacts
 ```
 
----
+## Key Links
 
-## 1. Next.js Routing (`src/app/`)
-
-`src/app/` strictly owns App Router special files and URL routes:
-
-- **Global shell & boundaries:** `layout.tsx` (root metadata, pre-paint theme & locale init script, `ThemeProvider`, `LanguageProvider`), `globals.css` (Tailwind v4 `@theme` + Light/Dark semantic tokens), `loading.tsx`, `not-found.tsx`.
-- **Citizen Portal routes:**
-  - `/` (`page.tsx`) — Citizen Dashboard
-  - `/complaints` — Searchable & filterable grievance list
-  - `/complaints/new` — Multi-section complaint submission preview form (with opt-in browser geolocation)
-  - `/complaints/[id]` — Individual grievance details & timeline
-  - `/track` — Ticket ID lookup & status timeline
-  - `/notifications` — Sample notification inbox
-  - `/profile` — Personal Information prototype section
-  - `/settings` — Appearance (`System` / `Light` / `Dark`) and Language (`English` / `हिंदी` / `मराठी`)
-- **Officer Portal routes (independent UI prototype):**
-  - `/officer` — Officer Operations Dashboard
-  - `/officer/grievances` — Filterable grievance queue
-  - `/officer/grievances/[id]` — Case details, draft resolution notes, and verification placeholder
-- **Future API Route Handlers (`src/app/api/`):**
-  - All HTTP endpoints will be added under `src/app/api/**/route.ts`.
-  - Route Handlers must remain thin HTTP adapters that validate input, verify auth/RBAC, and delegate business logic to reusable server-side services in `src/backend/`.
-
----
-
-## 2. UI Component Organization (`src/components/`)
-
-| Folder | Responsibility |
-|---|---|
-| `components/ui/` | Reusable, domain-agnostic primitives (`Button`, `Dialog`, `EmptyState`, `FormField`, `LoadingSkeleton`, `MockDataBanner`, `PageHeader`, `PriorityBadge`, `SearchAndFilters`, `StatusTimeline`, `WorkflowPipeline`, `CurrentLocationInput`, `LocalizedLinkButton`). |
-| `components/dashboard/` | Shared layout shell & dashboard widgets (`DashboardShell`, `Sidebar`, `Topbar`, `BrandLogo`, `StatCard`, `StatsGrid`, `StatusBadge`, `WelcomeSection`, `RecentComplaints`, `QuickActions`). |
-| `components/citizen/` | Citizen-portal feature views and forms (`ComplaintsExplorer`, `ComplaintDetailView`, `IncidentGroupsPreview`, `LocationPreviewMap`, `LocationMapInner`, `NotificationsClient`, `PersonalInfoSection`, `ProfileFormClient`, `SettingsClient`, `SubmitComplaintForm`, `TrackComplaintClient`, `NotFoundView`). |
-| `components/officer/` | Officer-portal shell and case-handling UI (`OfficerShell`, `OfficerDashboardView`, `OfficerGrievancesTable`, `OfficerCaseDetailView`, `ResolutionNotesPanel`). |
-| `components/theme/` | `ThemeProvider` (`system` / `light` / `dark` state, OS media listener, `localStorage` persistence) and header `ThemeToggle`. |
-
-**Rule of thumb:** Page files in `src/app/` should remain lightweight Server Components that export `metadata` and compose components from `src/components/` rather than embedding large client-side logic inline.
-
----
-
-## 3. Content, Mock Data, Fonts & Assets
-
-No separate `content/` directory is needed; static assets and copy are cleanly partitioned by role:
-
-- **Mock datasets (`src/data/`):** `dashboard.ts` and `officer.ts` hold illustrative prototype records until PostgreSQL + Prisma repositories replace them.
-- **UI translations (`src/i18n/messages/`):** `en.json`, `hi.json`, `mr.json` store localized interface strings only (ticket IDs and user-submitted text are never auto-translated).
-- **Self-hosted fonts (`src/fonts/`):** Reserved for `.woff2` font files loaded via `next/font/local` (see [src/fonts/README.md](src/fonts/README.md)).
-- **Public static files (`public/`):** Reserved for static images, favicons, or downloadable files served directly from `/`.
-
----
-
-## 4. Internationalization (`src/i18n/`)
-
-- `src/i18n/config.ts` — Defines supported locales (`en`, `hi`, `mr`), default fallback (`en`), storage key (`nextciv-locale`), and TypeScript `satisfies Messages` key-parity checks across `en.json`, `hi.json`, and `mr.json`.
-- `src/i18n/provider.tsx` — Client `LanguageProvider` and `useI18n()` hook (`t`, `tStatus`, `tPriority`, `tCategory`), synced synchronously before paint via `useLayoutEffect` + the pre-paint `<head>` script in `src/app/layout.tsx`.
-
----
-
-## 5. Shared Utilities & Types (`src/lib/`, `src/types/`)
-
-- `src/lib/format.ts` — Deterministic date formatting (`formatDate` across `en`/`hi`/`mr`), `formatFileSize`, and `cn`.
-- `src/types/dashboard.ts` & `src/types/officer.ts` — Shared TypeScript interfaces and status/priority/category unions.
-
----
-
-## 6. Future Backend Organization (`src/backend/`)
-
-`src/backend/` contains organizational placeholder directories (see [src/backend/README.md](src/backend/README.md)):
-
-- `src/backend/auth/` — Firebase Admin token/session verification & RBAC guards.
-- `src/backend/database/` — Prisma Client singleton, PostgreSQL pooling, and future `pgvector` support.
-- `src/backend/repositories/` — Prisma persistence queries.
-- `src/backend/services/` — Domain workflows, state transitions, incident grouping, and server-side AI orchestration.
-- `src/backend/validators/` — Zod schemas and response DTO mappers.
-
-API Route Handlers in `src/app/api/` will call into `src/backend/services/` and `src/backend/validators/`, keeping business rules decoupled from HTTP transport and completely isolated from client components.
-
----
-
-## 7. Path Aliases & Scripts
-
-- **Path alias (`tsconfig.json`):** `@/*` resolves to `./src/*`.
-- **Commands:**
-  - `npm run dev` — Start local development server
-  - `npm run typecheck` — Run TypeScript compiler checks (`tsc --noEmit`)
-  - `npm run build` — Build production bundle (`next build`)
-  - `npm run start` — Serve production build
+- [6 Core Capabilities & Implementation Map](02_Documentation/ARCHITECTURE_AND_CAPABILITIES.md)
+- [Honest Incomplete Features List](02_Documentation/INCOMPLETE_FEATURES.md)
+- [Environment Variables Reference](02_Documentation/ENVIRONMENT_VARIABLES.md)
+- [Setup Instructions](06_Setup_Instructions/README.md)
+- [Database Details](01_Source_Code/Database/README.md)
+- [Test Cases](04_Test_Cases/README.md)

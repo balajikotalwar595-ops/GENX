@@ -1,52 +1,32 @@
 # NEXTCIV — Community Impact Intelligence Platform
 
-Next.js App Router + PostgreSQL/Prisma 7 + pgvector + Firebase Auth + Vercel AI SDK (Gemini) + local faster-whisper STT + Edge Neural TTS.
+Next.js 16 (App Router) + PostgreSQL/Prisma 7 + `pgvector` + Firebase Auth + Vercel AI SDK (Gemini) + local `faster-whisper` STT + Edge Neural TTS.
+
+## Repository Structure
+
+| Folder | Contents |
+| --- | --- |
+| [`01_Source_Code/Frontend/`](01_Source_Code/Frontend/) | Complete Next.js App Router app (`src/`, `public/`, `prisma/`, `data/`, `scripts/`, `tests/`, `package.json`, lockfile, configs) |
+| [`01_Source_Code/Backend/stt-server/`](01_Source_Code/Backend/stt-server/) | Optional local FastAPI + `faster-whisper` STT microservice (`127.0.0.1:8001`, CPU `int8`) |
+| [`01_Source_Code/Database/`](01_Source_Code/Database/README.md) | Pointer README explaining why `prisma/` and `data/` live inside `01_Source_Code/Frontend/` |
+| [`02_Documentation/`](02_Documentation/README.md) | Architecture & 6 capabilities, honest incomplete features list, and env variable reference |
+| [`03_Demo/`](03_Demo/README.md) | 3-scenario demo guide and [`Screenshots/`](03_Demo/Screenshots/README.md) folder |
+| [`04_Test_Cases/`](04_Test_Cases/README.md) | Automated Vitest test matrix (19 tests) and manual smoke test cases |
+| [`05_Presentation/`](05_Presentation/README.md) | Presentation deck placeholder & recommended slide outline |
+| [`06_Setup_Instructions/`](06_Setup_Instructions/README.md) | Full local setup guide for Windows PowerShell & macOS/Linux |
+| [`Other_Files/`](Other_Files/README.md) | Notes on single-project layout and Git-ignored local artifacts |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Root GitHub Actions CI (`working-directory: 01_Source_Code/Frontend`) |
+
+See also [`PROJECT_STRUCTURE.md`](PROJECT_STRUCTURE.md) for the detailed source layout.
 
 ## Quick Start
 
-### 1. Environment Variables
-Copy `.env.example` to `.env.local` and configure required keys (never commit `.env` or `.env.local`):
-- `DATABASE_URL` (PostgreSQL with `pgvector`)
-- `NEXT_PUBLIC_FIREBASE_*` and `OFFICER_ALLOWED_EMAILS`
-- `SESSION_COOKIE_SECRET` (64 random hex characters; generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
-- `GOOGLE_GENERATIVE_AI_API_KEY`, `GEMINI_MODEL`, `GEMINI_EMBEDDING_MODEL`
-- Optional: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `LANGFUSE_*`, `DEMO_WEBHOOK_URL`
-
-### 2. Local Whisper STT Setup (Optional)
-Create the virtual environment once so voice input works in `en`, `hi`, and `mr`:
-
-**Windows (PowerShell):**
-```powershell
-python -m venv stt-server\.venv
-stt-server\.venv\Scripts\pip install -r stt-server\requirements.txt
-```
-
-**macOS / Linux:**
 ```bash
-python3 -m venv stt-server/.venv
-stt-server/.venv/bin/pip install -r stt-server/requirements.txt
-```
-
-If `stt-server/.venv` is not present, `npm run dev` prints a clear setup hint and keeps the web app running.
-
-### 3. Run Commands
-
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Starts **both** the Next.js HTTPS dev server (`[web]`) and local Whisper STT (`[stt]`). Press `Ctrl+C` to stop both. |
-| `npm run dev:web` | Starts **only** the Next.js HTTPS dev server. |
-| `npm run dev:http` | Starts Next.js dev server over HTTP (web only). |
-| `npm run dev:stt` | Starts **only** the local Whisper STT server on `127.0.0.1:8001`. |
-| `npm run build` | Builds the production Next.js bundle. |
-| `npm start` | Runs the production Next.js server (`[web]`) and local Whisper STT (`[stt]`) together. |
-| `npm run start:web` | Runs **only** the production Next.js server. |
-| `npm run typecheck` | Runs `tsc --noEmit`. |
-| `npm test` | Runs the Vitest security & policy test suite. |
-
-### 4. Database
-```bash
-npx prisma validate
+cd 01_Source_Code/Frontend
+npm install
 npx prisma generate
 npx prisma migrate deploy
+npm run dev
 ```
-Never reset or drop databases holding non-recreatable data (`GrievanceHistory` embeddings or audit logs).
+
+Copy `01_Source_Code/Frontend/.env.example` to `01_Source_Code/Frontend/.env.local` before starting — see [`02_Documentation/ENVIRONMENT_VARIABLES.md`](02_Documentation/ENVIRONMENT_VARIABLES.md) and [`06_Setup_Instructions/README.md`](06_Setup_Instructions/README.md).

@@ -4,7 +4,7 @@ out/
 next-env.d.ts
 *.tsbuildinfo
 
-/src/generated/prisma
+**/src/generated/prisma
 
 .env
 .env.*
@@ -19,7 +19,7 @@ next-env.d.ts
 .windsurf/
 
 # Local Python STT server virtual environment & cache
-stt-server/.venv/
+**/stt-server/.venv/
 **/__pycache__/
 *.py[cod]
 

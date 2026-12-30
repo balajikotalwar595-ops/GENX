@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/**", "fix/**"]
+    branches: [main, "feature/**", "fix/**", "docs/**"]
   pull_request:
     branches: [main]
 
@@ -12,6 +12,9 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 01_Source_Code/Frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,6 +24,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: 01_Source_Code/Frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci

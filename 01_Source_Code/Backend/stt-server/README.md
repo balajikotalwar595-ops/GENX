@@ -11,7 +11,7 @@ Lightweight OpenAI-compatible transcription service running locally on **`127.0.
 ## Run on Windows PowerShell
 
 ```powershell
-cd stt-server
+cd 01_Source_Code\Backend\stt-server
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
