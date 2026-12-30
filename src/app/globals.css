@@ -30,6 +30,10 @@
 
 :root {
   color-scheme: light;
+  /* Matches Tailwind's default font-serif (Georgia / ui-serif) with Devanagari serif fallback */
+  --font-nextciv-serif:
+    ui-serif, Georgia, Cambria, "Times New Roman", Times, var(--font-devanagari-serif),
+    "Noto Serif Devanagari", "Nirmala UI", "Kohinoor Devanagari", "Mangal", serif;
   --app-bg: #f8fafc;
   --surface: #ffffff;
   --surface-elevated: #f1f5f9;
@@ -121,6 +125,9 @@
 }
 
 @theme inline {
+  /* Reference the :root variable so both .font-serif and base heading rules share one stack */
+  --font-serif: var(--font-nextciv-serif);
+
   --color-app-bg: var(--app-bg);
   --color-surface: var(--surface);
   --color-surface-elevated: var(--surface-elevated);
@@ -192,6 +199,13 @@ body {
   [role="button"][aria-disabled="true"],
   select:disabled {
     cursor: not-allowed;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-nextciv-serif);
   }
 
   :focus-visible {

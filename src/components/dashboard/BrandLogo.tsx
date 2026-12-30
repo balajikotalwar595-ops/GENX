@@ -23,7 +23,7 @@ export default function BrandLogo({
         <Landmark className="h-5 w-5" aria-hidden="true" />
       </span>
       <div className="min-w-0 leading-tight">
-        <p className="text-lg font-bold tracking-tight text-fg">
+        <p className="font-serif text-lg font-bold tracking-tight text-fg">
           NEXT<span className="text-brand-600 dark:text-brand-400">CIV</span>
         </p>
         {subtitle && (
