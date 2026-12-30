@@ -48,6 +48,7 @@ function hasCurrentModelDelegates(client: PrismaClient): boolean {
     "grievanceHistory",
     "complaintPolicyState",
     "complaintPolicyDecision",
+    "aiChatSession",
   ];
   return required.every(
     (name) => typeof candidate[name] === "object" && candidate[name] !== null,
