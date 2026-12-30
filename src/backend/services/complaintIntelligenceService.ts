@@ -1099,6 +1099,7 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
               status: true,
               category: true,
               ward: true,
+              createdAt: true,
               policyState: {
                 select: { categoryId: true, taluka: true, sensitive: true, identityHiding: true },
               },
@@ -1169,6 +1170,7 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
       candidateCategoryId: c.policyState?.categoryId ?? null,
       candidateWard: isProtected ? "[Masked]" : c.ward,
       candidateTaluka: isProtected ? "[Masked]" : (c.policyState?.taluka ?? null),
+      candidateSubmittedOn: c.createdAt.toISOString().slice(0, 10),
       similarityScore: d.similarityScore,
       cosineDistance: d.cosineDistance,
       areaKey: isProtected ? "[Masked]" : d.areaKey,

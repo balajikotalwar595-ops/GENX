@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getPrisma } from "@/backend/database/prisma";
 import { redactPiiForLlm } from "@/backend/security/piiRedactor";
+import { sendRealCitizenEmail } from "@/backend/services/emailService";
 
 export type CitizenNotificationType =
   | "SUBMITTED"
@@ -165,6 +166,28 @@ export async function emitCitizenAndOutboxNotifications(params: {
   const maskedEmail = maskEmailForOutbox(params.recipientEmail);
   const maskedPhone = maskPhonePlaceholder(params.complaintId);
 
+  // Real transactional email via Resend on officer-triggered lifecycle events (no-op if keys unset).
+  let emailStatus: OutboxStatus = outboxStatus;
+  if (
+    !sensitive &&
+    (params.type === "ASSIGNED" ||
+      params.type === "STATUS_UPDATED" ||
+      params.type === "ESCALATED")
+  ) {
+    const emailRes = await sendRealCitizenEmail({
+      to: params.recipientEmail,
+      subject: rendered.emailSubject,
+      bodyText: rendered.emailBody,
+      complaintId: params.complaintId,
+      sensitive,
+    });
+    if (emailRes.status === "LIVE_SENT") {
+      emailStatus = "LIVE_SENT";
+    } else if (emailRes.status === "FAILED") {
+      emailStatus = "FAILED";
+    }
+  }
+
   try {
     const writes = [];
     if (!params.skipCitizenBell) {
@@ -193,7 +216,7 @@ export async function emitCitizenAndOutboxNotifications(params: {
           language: lang,
           subject: rendered.emailSubject,
           bodyPreview: rendered.emailBody,
-          status: outboxStatus,
+          status: emailStatus,
           traceId,
         },
       }),

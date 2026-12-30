@@ -296,6 +296,12 @@ function buildIncidentsAndAnnotate(grievances: OfficerGrievanceItem[]): OfficerI
       status,
       suggestedDepartment: primary.department,
       relatedGrievanceIds: ids,
+      linkedComplaints: sorted.map((g) => ({
+        id: g.id,
+        title: g.title,
+        status: g.status,
+        submittedOn: g.submittedOn,
+      })),
       impactSummary: `Affects ${primary.ward} — highest urgency is ${primary.priority}.`,
       coordinationActions: [
         `Coordinate field dispatch with ${primary.department}.`,
@@ -367,6 +373,12 @@ export async function getOfficerGrievancesFromDb(): Promise<{
       status,
       suggestedDepartment: inc.departmentName ?? linked[0].department,
       relatedGrievanceIds: ids,
+      linkedComplaints: linked.map((g) => ({
+        id: g.id,
+        title: inc.sensitive ? "[Protected report]" : g.title,
+        status: g.status,
+        submittedOn: g.submittedOn,
+      })),
       impactSummary: `${linked.length} linked report${linked.length > 1 ? "s" : ""} under ${inc.departmentName ?? linked[0].department}.`,
       coordinationActions: [
         `Coordinate field dispatch with ${inc.departmentName ?? linked[0].department}.`,

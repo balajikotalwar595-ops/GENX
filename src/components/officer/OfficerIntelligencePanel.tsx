@@ -8,14 +8,13 @@ import {
   Bot,
   CalendarClock,
   Check,
-  Clock,
+  ChevronDown,
   CopyCheck,
   FileSearch,
   Layers,
   LoaderCircle,
   Lock,
-  Mail,
-  MessageSquare,
+  MessageSquareText,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -76,6 +75,7 @@ export interface SerializedDuplicateSuggestion {
   candidateStatus: string;
   candidateCategory: string;
   candidateWard: string;
+  candidateSubmittedOn?: string;
   similarityScore: number;
   areaKey: string;
   timeWindowDays: number;
@@ -117,27 +117,12 @@ export interface SerializedAuditEntry {
   createdAt: string;
 }
 
-export interface SerializedSimulatedOutboxItem {
-  id: string;
-  channel: string;
-  eventType: string;
-  recipientMasked: string;
-  language: string;
-  subject: string | null;
-  bodyPreview: string;
-  status: string;
-  externalUrl: string | null;
-  traceId: string;
-  createdAt: string;
-}
-
 export interface SerializedOfficerIntelligence {
   policyState: SerializedOfficerPolicyState | null;
   similarCases: SerializedSimilarCase[];
   duplicateSuggestions: SerializedDuplicateSuggestion[];
   incidents: SerializedLinkedIncident[];
   mockWebhooks: SerializedMockWebhook[];
-  simulatedNotifications: SerializedSimulatedOutboxItem[];
   auditLogs: SerializedAuditEntry[];
   lastAiSuggestion: OfficerAiSuggestion | null;
 }
@@ -147,35 +132,14 @@ interface OfficerIntelligencePanelProps {
   intelligence: SerializedOfficerIntelligence;
 }
 
-function sentimentBadgeClass(sentiment: OfficerAiSuggestion["sentiment"]): string {
-  switch (sentiment) {
-    case "urgent":
-    case "distressed":
-      return "border-danger-ring bg-danger-soft text-danger-text";
-    case "frustrated":
-      return "border-warning-ring bg-warning-soft text-warning-text";
-    case "concerned":
-      return "border-info-ring bg-info-soft text-info-text";
-    default:
-      return "border-accent-ring bg-accent-soft text-accent-text";
-  }
-}
-
 export default function OfficerIntelligencePanel({
   grievanceId,
   intelligence,
 }: OfficerIntelligencePanelProps) {
   const router = useRouter();
   const { t, locale } = useI18n();
-  const {
-    policyState,
-    similarCases,
-    duplicateSuggestions,
-    incidents,
-    mockWebhooks,
-    simulatedNotifications,
-    auditLogs,
-  } = intelligence;
+  const { policyState, similarCases, duplicateSuggestions, incidents, mockWebhooks, auditLogs } =
+    intelligence;
 
   const [suggestion, setSuggestion] = useState<OfficerAiSuggestion | null>(
     intelligence.lastAiSuggestion,
@@ -184,14 +148,22 @@ export default function OfficerIntelligencePanel({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [agentRunning, setAgentRunning] = useState<boolean>(false);
+  const [demoBusy, setDemoBusy] = useState<boolean>(false);
   const [agentSummary, setAgentSummary] = useState<string | null>(null);
   const [agentResults, setAgentResults] = useState<ToolActionOutcome[]>([]);
   const [agentError, setAgentError] = useState<string | null>(null);
-  const [agentTraceId, setAgentTraceId] = useState<string | null>(null);
 
-  const [demoBusy, setDemoBusy] = useState<boolean>(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [dupError, setDupError] = useState<string | null>(null);
+
+  const [similarOpen, setSimilarOpen] = useState<boolean>(false);
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
+  const [logsOpen, setLogsOpen] = useState<boolean>(false);
+
+  const highestMatchPercent =
+    duplicateSuggestions.length > 0
+      ? Math.round(Math.max(...duplicateSuggestions.map((d) => d.similarityScore)) * 100)
+      : null;
 
   const handleGenerate = async (): Promise<void> => {
     if (generating) return;
@@ -205,20 +177,12 @@ export default function OfficerIntelligencePanel({
       const data = (await res.json().catch(() => ({}))) as {
         suggestion?: OfficerAiSuggestion;
         error?: string;
-        errorCode?: string;
       };
       if (!res.ok || !data.suggestion) {
-        if (res.status === 429 || data.errorCode === "RATE_LIMITED_429") {
-          setErrorMessage(t("officerOps.aiErrRateLimited"));
-        } else if (res.status === 503 || data.errorCode === "AI_NOT_CONFIGURED") {
-          setErrorMessage(t("officerOps.aiErrNotConfigured"));
-        } else {
-          setErrorMessage(data.error || t("officerOps.aiErrUnavailable"));
-        }
+        setErrorMessage(data.error || t("officerOps.aiErrUnavailable"));
         return;
       }
       setSuggestion(data.suggestion);
-      router.refresh();
     } catch {
       setErrorMessage(t("officerOps.aiErrUnavailable"));
     } finally {
@@ -236,7 +200,6 @@ export default function OfficerIntelligencePanel({
         { method: "POST" },
       );
       const data = (await res.json().catch(() => ({}))) as {
-        traceId?: string;
         summary?: string;
         toolResults?: ToolActionOutcome[];
         error?: string;
@@ -245,7 +208,6 @@ export default function OfficerIntelligencePanel({
         setAgentError(data.error || t("officerOps.agentErrUnavailable"));
         return;
       }
-      setAgentTraceId(data.traceId ?? null);
       setAgentSummary(data.summary ?? null);
       setAgentResults(data.toolResults);
       router.refresh();
@@ -270,7 +232,6 @@ export default function OfficerIntelligencePanel({
         },
       );
       const data = (await res.json().catch(() => ({}))) as {
-        traceId?: string;
         actions?: ToolActionOutcome[];
         demoTimeOffsetHours?: number;
         error?: string;
@@ -279,7 +240,6 @@ export default function OfficerIntelligencePanel({
         setAgentError(data.error || t("officerOps.agentErrUnavailable"));
         return;
       }
-      setAgentTraceId(data.traceId ?? null);
       setAgentResults(data.actions ?? []);
       setAgentSummary(
         reset
@@ -324,83 +284,82 @@ export default function OfficerIntelligencePanel({
 
   return (
     <div className="space-y-6">
-      {/* Active Policy Evaluation Card */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
-          <div className="flex items-center gap-2">
-            <CalendarClock className="h-4 w-4 text-accent-text" aria-hidden="true" />
-            <h3 className="text-base font-semibold text-fg">
+      {/* Policy Overview */}
+      <section className="rounded-2xl border border-border-subtle bg-surface p-6 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+          <div className="flex items-center gap-2.5">
+            <CalendarClock className="h-5 w-5 text-accent-text" aria-hidden="true" />
+            <h3 className="font-serif text-lg font-semibold text-fg">
               {t("officerOps.intelPolicyTitle")}
             </h3>
           </div>
-          {policyState && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full border border-border-subtle bg-surface-elevated px-2.5 py-0.5 font-mono text-[11px] font-semibold text-fg-secondary">
+          <div className="flex flex-wrap items-center gap-2">
+            {policyState && (
+              <span className="rounded-full border border-border-subtle bg-surface-elevated px-3 py-1 font-mono text-xs font-semibold text-fg-secondary">
                 {policyState.policyVersion}
               </span>
-              {policyState.needsHumanReview && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-warning-ring bg-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-warning-text">
-                  <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                  {t("officerOps.intelHumanReviewBadge")}
-                </span>
-              )}
-              {policyState.requiresHumanIntervention && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-danger-ring bg-danger-soft px-2.5 py-0.5 text-[11px] font-semibold text-danger-text">
-                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                  {t("officerOps.agentInterventionBadge")}
-                </span>
-              )}
-              {(policyState.sensitive || policyState.identityHiding) && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-danger-ring bg-danger-soft px-2.5 py-0.5 text-[11px] font-semibold text-danger-text">
-                  <Lock className="h-3 w-3" aria-hidden="true" />
-                  {t("officerOps.intelProtectedBadge")}
-                </span>
-              )}
-            </div>
-          )}
+            )}
+            {(policyState?.sensitive || policyState?.identityHiding) && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-danger-ring bg-danger-soft px-3 py-1 text-xs font-semibold text-danger-text">
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("officerOps.intelProtectedBadge")}
+              </span>
+            )}
+            {policyState?.needsHumanReview && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-warning-ring bg-warning-soft px-3 py-1 text-xs font-semibold text-warning-text">
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("officerOps.intelHumanReviewBadge")}
+              </span>
+            )}
+            <Link
+              href={`/officer/assistant?caseId=${encodeURIComponent(grievanceId)}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-info-ring bg-info-soft px-3 text-sm font-medium text-info-text transition-colors hover:opacity-90"
+            >
+              <MessageSquareText className="h-4 w-4" aria-hidden="true" />
+              {t("officerUx.askAssistantBtn")}
+            </Link>
+          </div>
         </div>
 
         {!policyState ? (
-          <p className="mt-3 text-xs text-fg-muted">{t("officerOps.intelPolicyMissing")}</p>
+          <p className="mt-4 text-sm text-fg-muted">{t("officerOps.intelPolicyMissing")}</p>
         ) : (
-          <div className="mt-4 space-y-4">
-            <dl className="grid grid-cols-1 gap-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-5 space-y-4">
+            <dl className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <dt className="font-medium text-fg-muted">{t("complaints.departmentLabel")}</dt>
-                <dd className="mt-1 text-sm font-medium text-fg">
-                  {policyState.departmentName}{" "}
-                  <span className="font-mono text-xs text-fg-muted">
-                    ({policyState.departmentId})
-                  </span>
+                <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+                  {t("complaints.departmentLabel")}
+                </dt>
+                <dd className="mt-1.5 text-sm font-semibold text-fg">
+                  {policyState.departmentName}
                 </dd>
               </div>
               <div>
-                <dt className="font-medium text-fg-muted">{t("officerOps.intelDueDateLabel")}</dt>
-                <dd className="mt-1 text-sm font-medium text-fg">
+                <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+                  {t("officerOps.intelDueDateLabel")}
+                </dt>
+                <dd className="mt-1.5 text-sm font-semibold text-fg">
                   {formatDate(policyState.dueAt.slice(0, 10), locale)}{" "}
-                  <span className="text-xs font-normal text-fg-muted">
-                    ({policyState.slaDays}d)
-                  </span>
+                  <span className="font-normal text-fg-muted">({policyState.slaDays}d)</span>
                 </dd>
               </div>
               <div>
-                <dt className="font-medium text-fg-muted">{t("officerOps.intelCategoryTaluka")}</dt>
-                <dd className="mt-1 text-sm text-fg-secondary">
-                  <span className="font-mono text-xs text-fg">{policyState.categoryId}</span>
-                  {localizePolicySubcategory(policyState.categoryId, "", locale)
-                    ? ` (${localizePolicySubcategory(policyState.categoryId, "", locale)})`
-                    : ""}
-                  {" · "}
-                  <span>{localizeTaluka(policyState.taluka, locale)}</span>
+                <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+                  {t("officerOps.intelCategoryTaluka")}
+                </dt>
+                <dd className="mt-1.5 text-sm text-fg">
+                  {localizePolicySubcategory(policyState.categoryId, policyState.categoryId, locale)}{" "}
+                  · {localizeTaluka(policyState.taluka, locale)}
                 </dd>
               </div>
               <div>
-                <dt className="font-medium text-fg-muted">{t("officerOps.intelEscalationLabel")}</dt>
-                <dd className="mt-1 text-sm text-fg-secondary">
-                  L{policyState.escalationLevel}
-                  {policyState.evidenceMode ? ` · ${policyState.evidenceMode}` : ""}
+                <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
+                  {t("officerOps.intelEscalationLabel")}
+                </dt>
+                <dd className="mt-1.5 text-sm font-semibold text-fg">
+                  Level {policyState.escalationLevel}
                   {policyState.demoTimeOffsetHours > 0
-                    ? ` · +${policyState.demoTimeOffsetHours}h demo`
+                    ? ` · +${policyState.demoTimeOffsetHours}h`
                     : ""}
                 </dd>
               </div>
@@ -409,131 +368,218 @@ export default function OfficerIntelligencePanel({
             {policyState.reviewReason && (
               <div
                 className={cn(
-                  "rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed",
+                  "rounded-xl border px-4 py-3 text-sm leading-relaxed",
                   policyState.needsHumanReview
                     ? "border-warning-ring bg-warning-soft text-warning-text"
                     : "border-border-subtle bg-surface-elevated text-fg-secondary",
                 )}
               >
-                <span className="font-semibold">{t("officerOps.intelReviewReasonLabel")}: </span>
                 {policyState.reviewReason}
               </div>
-            )}
-
-            {policyState.missingOrInvalidFields.length > 0 && (
-              <p className="text-xs text-warning-text">
-                {t("officerOps.intelMissingFields")}:{" "}
-                <span className="font-mono">{policyState.missingOrInvalidFields.join(", ")}</span>
-              </p>
             )}
           </div>
         )}
       </section>
 
-      {/* Policy-Guarded Agent Actions & Demo SLA Time Control */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-        <div className="flex flex-col gap-3 border-b border-border-subtle pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="flex items-center gap-2 text-base font-semibold text-fg">
-              <Bot className="h-4 w-4 text-accent-text" aria-hidden="true" />
-              {t("officerOps.agentTitle")}
-            </h3>
-            <p className="mt-0.5 text-xs text-fg-muted">{t("officerOps.agentSubtitle")}</p>
+      {/* Collapsible Similar & Linked Complaints Accordion (with Match %) */}
+      <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
+        <button
+          type="button"
+          aria-expanded={similarOpen}
+          onClick={() => setSimilarOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-4 px-6 py-5 text-left transition-colors hover:bg-surface-elevated/60"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <CopyCheck className="h-5 w-5 shrink-0 text-warning-solid" aria-hidden="true" />
+            <div className="min-w-0">
+              <h3 className="font-serif text-lg font-semibold text-fg">
+                {t("officerUx.similarGroupTitle", { count: duplicateSuggestions.length })}
+              </h3>
+              {incidents.length > 0 && (
+                <p className="mt-0.5 text-sm text-fg-secondary">
+                  {t("officerUx.linkedIncidentBadge", {
+                    id: incidents.map((i) => i.incidentId).join(", "),
+                  })}
+                </p>
+              )}
+            </div>
           </div>
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            disabled={agentRunning || !policyState}
-            aria-busy={agentRunning}
-            onClick={() => void handleRunAgent()}
-          >
-            {agentRunning ? (
-              <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Bot className="h-4 w-4" aria-hidden="true" />
+          <div className="flex shrink-0 items-center gap-3">
+            {highestMatchPercent !== null && (
+              <span className="rounded-full border border-warning-ring bg-warning-soft px-3 py-1 font-mono text-xs font-semibold text-warning-text">
+                {highestMatchPercent}% {t("officerUx.matchLabel")}
+              </span>
             )}
-            {agentRunning ? t("officerOps.agentRunningBtn") : t("officerOps.agentRunBtn")}
-          </Button>
+            <ChevronDown
+              className={cn(
+                "h-5 w-5 text-fg-muted transition-transform duration-200",
+                similarOpen && "rotate-180",
+              )}
+              aria-hidden="true"
+            />
+          </div>
+        </button>
+
+        {similarOpen && (
+          <div className="space-y-4 border-t border-border-subtle px-6 py-5">
+            {dupError && (
+              <p
+                role="alert"
+                className="rounded-xl border border-danger-ring bg-danger-soft px-4 py-3 text-sm text-danger-text"
+              >
+                {dupError}
+              </p>
+            )}
+
+            {duplicateSuggestions.length === 0 ? (
+              <p className="text-sm text-fg-muted">{t("officerOps.intelDuplicatesEmpty")}</p>
+            ) : (
+              <ul className="divide-y divide-border-subtle">
+                {duplicateSuggestions.map((dup) => (
+                  <li key={dup.id} className="space-y-3 py-4 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <Link
+                          href={`/officer/grievances/${encodeURIComponent(dup.candidateComplaintId)}`}
+                          className="font-mono text-sm font-semibold text-info-text hover:underline"
+                        >
+                          {dup.candidateComplaintId}
+                        </Link>
+                        <span className="rounded-full bg-surface-elevated px-2.5 py-0.5 text-xs font-medium text-fg-secondary">
+                          {dup.candidateStatus}
+                        </span>
+                        {dup.candidateSubmittedOn && (
+                          <span className="text-xs text-fg-muted">
+                            {formatDate(dup.candidateSubmittedOn, locale)}
+                          </span>
+                        )}
+                        {dup.masked && (
+                          <span className="rounded-full bg-danger-soft px-2.5 py-0.5 text-xs font-semibold text-danger-text">
+                            {t("officerOps.intelMaskedBadge")}
+                          </span>
+                        )}
+                      </div>
+                      <span className="rounded-full bg-warning-soft px-3 py-1 font-mono text-xs font-semibold text-warning-text">
+                        {Math.round(dup.similarityScore * 100)}% {t("officerUx.matchLabel")}
+                      </span>
+                    </div>
+
+                    <p className="text-sm font-medium text-fg">{dup.candidateTitle}</p>
+
+                    {dup.incidentId && (
+                      <p className="inline-flex items-center gap-1.5 text-xs font-medium text-info-text">
+                        <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                        {dup.incidentId}
+                      </p>
+                    )}
+
+                    {dup.status === "SUGGESTED" && (
+                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          disabled={decidingId === dup.id}
+                          onClick={() => void handleDuplicateDecision(dup.id, "approve")}
+                        >
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                          {t("officerOps.dupApproveBtn")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={decidingId === dup.id}
+                          onClick={() => void handleDuplicateDecision(dup.id, "reject")}
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                          {t("officerOps.dupRejectBtn")}
+                        </Button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* AI Suggestion & Agent Actions */}
+      <section className="rounded-2xl border border-border-subtle bg-surface p-6 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+          <div className="flex items-center gap-2.5">
+            <Sparkles className="h-5 w-5 text-info-text" aria-hidden="true" />
+            <h3 className="font-serif text-lg font-semibold text-fg">
+              {t("officerOps.aiSuggestionTitle")}
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={agentRunning}
+              onClick={() => void handleRunAgent()}
+            >
+              {agentRunning ? (
+                <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Bot className="h-4 w-4" aria-hidden="true" />
+              )}
+              {agentRunning ? t("officerOps.agentRunningBtn") : t("officerOps.agentRunBtn")}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={generating}
+              onClick={() => void handleGenerate()}
+            >
+              {generating ? (
+                <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+              )}
+              {generating
+                ? t("officerOps.aiGeneratingBtn")
+                : suggestion
+                  ? t("officerOps.aiRegenerateBtn")
+                  : t("officerOps.aiGenerateBtn")}
+            </Button>
+          </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border-strong bg-surface-elevated p-3 text-xs">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-fg-secondary">
-            <Clock className="h-3.5 w-3.5 text-warning-solid" aria-hidden="true" />
-            {t("officerOps.demoClockLabel")}
-          </span>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={demoBusy || !policyState}
-            onClick={() => void handleDemoTime(24)}
-          >
-            +24h
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={demoBusy || !policyState}
-            onClick={() => void handleDemoTime(48)}
-          >
-            +48h
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={demoBusy || !policyState}
-            onClick={() => void handleDemoTime(120)}
-          >
-            +5d
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={demoBusy || !policyState || policyState.demoTimeOffsetHours === 0}
-            onClick={() => void handleDemoTime(0, true)}
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("officerOps.demoResetBtn")}
-          </Button>
-          <span className="text-[11px] text-fg-muted">{t("officerOps.demoClockNote")}</span>
-        </div>
-
-        {agentError && (
-          <p
+        {(errorMessage || agentError) && (
+          <div
             role="alert"
-            className="mt-3 rounded-xl border border-danger-ring bg-danger-soft px-3.5 py-2.5 text-xs text-danger-text"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-danger-ring bg-danger-soft px-4 py-3 text-sm text-danger-text"
           >
-            {agentError}
-          </p>
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <p>{errorMessage ?? agentError}</p>
+          </div>
         )}
 
         {agentSummary && (
-          <div className="mt-3 rounded-xl border border-info-ring bg-info-soft p-3 text-xs text-info-text">
-            <p className="font-serif font-medium">{agentSummary}</p>
-            {agentTraceId && (
-              <p className="mt-1 font-mono text-[11px] opacity-80">traceId: {agentTraceId}</p>
-            )}
+          <div className="mt-4 rounded-xl border border-info-ring bg-info-soft px-4 py-3 font-serif text-sm leading-relaxed text-info-text">
+            {agentSummary}
           </div>
         )}
 
         {agentResults.length > 0 && (
-          <ul className="mt-3 space-y-2 text-xs">
+          <ul className="mt-3 space-y-2 text-sm">
             {agentResults.map((res, idx) => (
               <li
                 key={`${idx}-${res.toolName}`}
-                className="flex flex-col gap-1 rounded-xl border border-border-subtle bg-surface-elevated p-3 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-elevated px-4 py-2.5"
               >
-                <div className="min-w-0">
-                  <span className="font-mono font-semibold text-fg">{res.toolName}</span>
-                  <span className="ml-2 font-serif text-fg-secondary">{res.summary}</span>
-                </div>
+                <span className="text-fg-secondary">
+                  <span className="font-mono text-xs font-semibold text-fg">{res.toolName}</span>{" "}
+                  — <span className="font-serif">{res.summary}</span>
+                </span>
                 <span
                   className={cn(
-                    "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                    "rounded-full px-2.5 py-0.5 text-xs font-semibold",
                     res.allowed
                       ? "bg-accent-soft text-accent-text"
                       : "bg-warning-soft text-warning-text",
@@ -545,438 +591,205 @@ export default function OfficerIntelligencePanel({
             ))}
           </ul>
         )}
-      </section>
 
-      {/* AI Officer Suggestion Card */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-        <div className="flex flex-col gap-3 border-b border-border-subtle pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="flex items-center gap-2 text-base font-semibold text-fg">
-              <Sparkles className="h-4 w-4 text-info-text" aria-hidden="true" />
-              {t("officerOps.aiSuggestionTitle")}
-            </h3>
-            <p className="mt-0.5 text-xs text-fg-muted">
-              {t("officerOps.aiSuggestionDisclaimer")}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            disabled={generating}
-            aria-busy={generating}
-            onClick={() => void handleGenerate()}
-          >
-            {generating ? (
-              <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
+        {suggestion ? (
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-border-subtle bg-surface-elevated p-4">
+              <p className="font-serif text-base leading-relaxed text-fg">{suggestion.summary}</p>
+            </div>
+            <ul className="list-disc space-y-1.5 pl-6 font-serif text-sm leading-relaxed text-fg-secondary">
+              {suggestion.suggestedSteps.map((step, idx) => (
+                <li key={`${idx}-${step.slice(0, 12)}`}>{step}</li>
+              ))}
+            </ul>
+            {suggestion.citedGrievanceIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                <span className="font-semibold text-fg">{t("officerOps.aiCitationsLabel")}:</span>
+                {suggestion.citedGrievanceIds.map((cid) => (
+                  <span
+                    key={cid}
+                    className="rounded-md border border-info-ring bg-info-soft px-2.5 py-0.5 font-mono font-semibold text-info-text"
+                  >
+                    {cid}
+                  </span>
+                ))}
+              </div>
             )}
-            {generating
-              ? t("officerOps.aiGeneratingBtn")
-              : suggestion
-                ? t("officerOps.aiRegenerateBtn")
-                : t("officerOps.aiGenerateBtn")}
-          </Button>
-        </div>
-
-        {errorMessage && (
-          <div
-            role="alert"
-            className="mt-4 flex items-start gap-2 rounded-xl border border-danger-ring bg-danger-soft px-3.5 py-2.5 text-xs text-danger-text"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <p className="leading-relaxed">{errorMessage}</p>
           </div>
+        ) : (
+          <p className="mt-4 text-sm text-fg-muted">{t("officerOps.aiEmptyState")}</p>
         )}
 
-        {!suggestion ? (
-          <p className="mt-4 text-xs text-fg-muted">{t("officerOps.aiEmptyState")}</p>
-        ) : (
-          <div className="mt-4 space-y-4 text-sm">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span
-                className={cn(
-                  "rounded-full border px-2.5 py-0.5 font-semibold capitalize",
-                  sentimentBadgeClass(suggestion.sentiment),
-                )}
-              >
-                {t("officerOps.aiSentimentLabel")}: {suggestion.sentiment}
-              </span>
-              <span className="rounded-full border border-border-subtle bg-surface-elevated px-2.5 py-0.5 font-mono text-fg-secondary">
-                {t("officerOps.aiConfidenceLabel")}: {Math.round(suggestion.confidence * 100)}%
-              </span>
-              {suggestion.weakEvidence && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-warning-ring bg-warning-soft px-2.5 py-0.5 font-semibold text-warning-text">
-                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                  {t("officerOps.aiWeakEvidenceBadge")}
-                </span>
-              )}
-              {suggestion.withheldSensitive && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-danger-ring bg-danger-soft px-2.5 py-0.5 font-semibold text-danger-text">
-                  <Lock className="h-3 w-3" aria-hidden="true" />
-                  {t("officerOps.intelProtectedBadge")}
-                </span>
-              )}
-            </div>
+        {policyState && (
+          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+            <span className="mr-1 text-xs font-medium text-fg-muted">
+              {t("officerOps.demoClockLabel")}:
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={demoBusy}
+              onClick={() => void handleDemoTime(24)}
+            >
+              +24h
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={demoBusy}
+              onClick={() => void handleDemoTime(120)}
+            >
+              +5d
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={demoBusy || policyState.demoTimeOffsetHours === 0}
+              onClick={() => void handleDemoTime(0, true)}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("officerOps.demoResetBtn")}
+            </Button>
+          </div>
+        )}
+      </section>
 
-            <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3.5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                {t("officerOps.aiSummaryLabel")}
-              </p>
-              <p className="mt-1.5 font-serif text-sm leading-relaxed text-fg">{suggestion.summary}</p>
-            </div>
+      {/* Collapsible Historical RAG Matches */}
+      <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
+        <button
+          type="button"
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-4 px-6 py-4 text-left transition-colors hover:bg-surface-elevated/60"
+        >
+          <div className="flex items-center gap-2.5">
+            <FileSearch className="h-5 w-5 text-info-text" aria-hidden="true" />
+            <h3 className="font-serif text-lg font-semibold text-fg">
+              {t("officerOps.intelSimilarTitle")} ({similarCases.length})
+            </h3>
+          </div>
+          <ChevronDown
+            className={cn(
+              "h-5 w-5 text-fg-muted transition-transform duration-200",
+              historyOpen && "rotate-180",
+            )}
+            aria-hidden="true"
+          />
+        </button>
 
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                {t("officerOps.aiStepsLabel")}
-              </p>
-              <ul className="mt-2 list-disc space-y-1.5 pl-5 font-serif text-sm text-fg-secondary">
-                {suggestion.suggestedSteps.map((step, idx) => (
-                  <li key={`${idx}-${step.slice(0, 16)}`}>{step}</li>
+        {historyOpen && (
+          <div className="border-t border-border-subtle px-6 py-5">
+            {similarCases.length === 0 ? (
+              <p className="text-sm text-fg-muted">{t("officerOps.intelSimilarEmpty")}</p>
+            ) : (
+              <ul className="divide-y divide-border-subtle">
+                {similarCases.map((sc) => (
+                  <li key={`${sc.rank}-${sc.grievanceId}`} className="space-y-2 py-4 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-sm font-semibold text-info-text">
+                        #{sc.rank} · {sc.grievanceId}
+                      </span>
+                      <span className="rounded-full bg-info-soft px-3 py-0.5 font-mono text-xs font-semibold text-info-text">
+                        {Math.round(sc.similarityScore * 100)}% {t("officerUx.matchLabel")}
+                      </span>
+                    </div>
+                    <p className="font-serif text-sm leading-relaxed text-fg">{sc.complaintText}</p>
+                    {sc.resolutionText && (
+                      <p className="font-serif text-sm text-fg-secondary">
+                        {sc.resolutionText}
+                      </p>
+                    )}
+                  </li>
                 ))}
               </ul>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Collapsible Webhook & Audit Log (minimized by default to avoid clutter) */}
+      <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
+        <button
+          type="button"
+          aria-expanded={logsOpen}
+          onClick={() => setLogsOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-4 px-6 py-4 text-left transition-colors hover:bg-surface-elevated/60"
+        >
+          <div className="flex items-center gap-2.5">
+            <Webhook className="h-5 w-5 text-accent-text" aria-hidden="true" />
+            <h3 className="font-serif text-lg font-semibold text-fg">
+              {t("officerUx.webhooksAuditTitle")} ({mockWebhooks.length + auditLogs.length})
+            </h3>
+          </div>
+          <ChevronDown
+            className={cn(
+              "h-5 w-5 text-fg-muted transition-transform duration-200",
+              logsOpen && "rotate-180",
+            )}
+            aria-hidden="true"
+          />
+        </button>
+
+        {logsOpen && (
+          <div className="grid grid-cols-1 gap-6 border-t border-border-subtle px-6 py-5 lg:grid-cols-2">
+            <div>
+              <h4 className="font-serif text-base font-semibold text-fg">
+                {t("officerOps.mockWebhooksTitle")}
+              </h4>
+              {mockWebhooks.length === 0 ? (
+                <p className="mt-2 text-sm text-fg-muted">{t("officerOps.mockWebhooksEmpty")}</p>
+              ) : (
+                <ul className="mt-3 space-y-2 text-sm">
+                  {mockWebhooks.map((w) => (
+                    <li
+                      key={w.id}
+                      className="rounded-xl border border-border-subtle bg-surface-elevated p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-fg">
+                          {w.mockWebhookId}
+                        </span>
+                        <span className="rounded-full bg-surface px-2 py-0.5 text-xs font-medium text-fg-secondary">
+                          {w.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-fg-muted">{w.eventType}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
-
-            <div className="space-y-2 border-t border-border-subtle pt-3 text-xs">
-              <p className="font-serif text-fg-secondary">
-                <span className="font-sans font-semibold text-fg">{t("officerOps.aiEvidenceLabel")}: </span>
-                {suggestion.evidenceNote}
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-fg">{t("officerOps.aiCitationsLabel")}:</span>
-                {suggestion.citedGrievanceIds.length === 0 ? (
-                  <span className="text-fg-muted">{t("officerOps.aiNoCitations")}</span>
-                ) : (
-                  suggestion.citedGrievanceIds.map((cid) => (
-                    <span
-                      key={cid}
-                      className="rounded-md border border-info-ring bg-info-soft px-2 py-0.5 font-mono font-semibold text-info-text"
+            <div>
+              <h4 className="font-serif text-base font-semibold text-fg">
+                {t("officerOps.auditTrailTitle")}
+              </h4>
+              {auditLogs.length === 0 ? (
+                <p className="mt-2 text-sm text-fg-muted">{t("officerOps.auditTrailEmpty")}</p>
+              ) : (
+                <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1 text-sm">
+                  {auditLogs.map((l) => (
+                    <li
+                      key={l.id}
+                      className="rounded-xl border border-border-subtle bg-surface-elevated p-3"
                     >
-                      {cid}
-                    </span>
-                  ))
-                )}
-              </div>
-              <p className="text-[11px] text-fg-muted">
-                {suggestion.model ? `${suggestion.model} · ` : ""}
-                {formatDate(suggestion.generatedAt.slice(0, 10), locale)} ·{" "}
-                {t("officerOps.aiAdvisoryFooter")}
-              </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-info-text">
+                          {l.action}
+                        </span>
+                        <span className="text-xs text-fg-muted">{l.actor}</span>
+                      </div>
+                      <p className="mt-1 text-sm text-fg-secondary">{l.reasoning}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         )}
       </section>
-
-      {/* Linked Incidents */}
-      {incidents.length > 0 && (
-        <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-          <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-            <Layers className="h-4 w-4 text-info-text" aria-hidden="true" />
-            <h3 className="text-base font-semibold text-fg">{t("officerOps.linkedIncidentsTitle")}</h3>
-          </div>
-          <ul className="mt-3 space-y-2.5 text-xs">
-            {incidents.map((inc) => (
-              <li
-                key={inc.incidentId}
-                className="rounded-xl border border-info-ring/60 bg-info-soft/40 p-3.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-info-text">{inc.incidentId}</span>
-                  <span className="rounded bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-secondary">
-                    {inc.status}
-                  </span>
-                </div>
-                <p className="mt-1 font-medium text-fg">{inc.title}</p>
-                <p className="mt-1 text-fg-secondary">
-                  {t("officerOps.linkedComplaintIdsLabel")}:{" "}
-                  <span className="font-mono">{inc.linkedComplaintIds.join(", ")}</span>
-                </p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {/* Duplicate Suggestions (Approve links to Incident / Reject dismisses — never merges) */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-        <div className="border-b border-border-subtle pb-3">
-          <h3 className="flex items-center gap-2 text-base font-semibold text-fg">
-            <CopyCheck className="h-4 w-4 text-warning-solid" aria-hidden="true" />
-            {t("officerOps.intelDuplicatesTitle")}
-          </h3>
-          <p className="mt-0.5 text-xs text-fg-muted">{t("officerOps.intelDuplicatesNote")}</p>
-        </div>
-
-        {dupError && (
-          <p
-            role="alert"
-            className="mt-3 rounded-xl border border-danger-ring bg-danger-soft px-3 py-2 text-xs text-danger-text"
-          >
-            {dupError}
-          </p>
-        )}
-
-        {duplicateSuggestions.length === 0 ? (
-          <p className="mt-3 text-xs text-fg-muted">{t("officerOps.intelDuplicatesEmpty")}</p>
-        ) : (
-          <ul className="mt-4 space-y-3">
-            {duplicateSuggestions.map((dup) => (
-              <li
-                key={dup.id}
-                className="rounded-xl border border-warning-ring/60 bg-warning-soft/40 p-3.5 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      href={`/officer/grievances/${encodeURIComponent(dup.candidateComplaintId)}`}
-                      className="font-mono font-semibold text-info-text underline-offset-2 hover:underline"
-                    >
-                      {dup.candidateComplaintId}
-                    </Link>
-                    <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-secondary">
-                      {dup.status}
-                    </span>
-                    {dup.incidentId && (
-                      <span className="rounded bg-info-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-info-text">
-                        {dup.incidentId}
-                      </span>
-                    )}
-                    {dup.masked && (
-                      <span className="rounded bg-danger-soft px-1.5 py-0.5 font-semibold text-danger-text">
-                        {t("officerOps.intelMaskedBadge")}
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-mono font-semibold text-warning-text">
-                    {Math.round(dup.similarityScore * 100)}%
-                  </span>
-                </div>
-                <p className="mt-1.5 font-medium text-fg">{dup.candidateTitle}</p>
-                <p className="mt-1 text-fg-secondary">{dup.reason}</p>
-
-                {dup.status === "SUGGESTED" && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      disabled={decidingId === dup.id}
-                      onClick={() => void handleDuplicateDecision(dup.id, "approve")}
-                    >
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t("officerOps.dupApproveBtn")}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={decidingId === dup.id}
-                      onClick={() => void handleDuplicateDecision(dup.id, "reject")}
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t("officerOps.dupRejectBtn")}
-                    </Button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* Top 5 Similar Historical Cases */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-        <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-          <FileSearch className="h-4 w-4 text-info-text" aria-hidden="true" />
-          <h3 className="text-base font-semibold text-fg">
-            {t("officerOps.intelSimilarTitle")}
-          </h3>
-        </div>
-
-        {similarCases.length === 0 ? (
-          <p className="mt-3 text-xs text-fg-muted">{t("officerOps.intelSimilarEmpty")}</p>
-        ) : (
-          <ul className="mt-4 space-y-3">
-            {similarCases.map((sc) => (
-              <li
-                key={`${sc.rank}-${sc.grievanceId}`}
-                className="rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono font-semibold text-info-text">
-                      #{sc.rank} · {sc.grievanceId}
-                    </span>
-                    <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-fg-secondary">
-                      {sc.categoryId}
-                    </span>
-                    <span className="text-fg-secondary">
-                      {localizePolicySubcategory(sc.categoryId, sc.subcategory, locale)}
-                    </span>
-                    <span className="text-fg-muted">
-                      {localizeTaluka(sc.broadLocationTaluka, locale)}
-                    </span>
-                    <span className="text-fg-muted">{sc.status}</span>
-                    {sc.masked && (
-                      <span className="inline-flex items-center gap-1 rounded bg-danger-soft px-1.5 py-0.5 font-semibold text-danger-text">
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        {t("officerOps.intelMaskedBadge")}
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-mono font-semibold text-accent-text">
-                    {Math.round(sc.similarityScore * 100)}%
-                  </span>
-                </div>
-                <p className="mt-2 leading-relaxed text-fg">{sc.complaintText}</p>
-                <p className="mt-1.5 leading-relaxed text-fg-secondary">
-                  <span className="font-semibold text-fg-muted">
-                    {t("officerOps.intelResolutionLabel")}:{" "}
-                  </span>
-                  {sc.resolutionText ?? t("officerOps.intelNotResolved")}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* Simulated Outbox (Email / WhatsApp / Webhook) */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
-          <div className="flex items-center gap-2">
-            <Mail className="h-4 w-4 text-info-text" aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-fg">{t("extOps.outboxTitle")}</h3>
-          </div>
-          <span className="rounded-full border border-border-subtle bg-surface-elevated px-2.5 py-0.5 text-[10px] font-medium text-fg-muted">
-            {simulatedNotifications.length} {t("extOps.outboxCountLabel")}
-          </span>
-        </div>
-        {simulatedNotifications.length === 0 ? (
-          <p className="mt-3 text-xs text-fg-muted">{t("extOps.outboxEmpty")}</p>
-        ) : (
-          <ul className="mt-3 max-h-80 space-y-2.5 overflow-y-auto pr-1 text-xs">
-            {simulatedNotifications.map((item) => {
-              const Icon =
-                item.channel === "EMAIL"
-                  ? Mail
-                  : item.channel === "WHATSAPP"
-                    ? MessageSquare
-                    : Webhook;
-              return (
-                <li
-                  key={item.id}
-                  className="rounded-xl border border-border-subtle bg-surface-elevated p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-fg">
-                      <Icon className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
-                      {item.channel} · {item.eventType}
-                    </span>
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                        item.status === "LIVE_SENT"
-                          ? "bg-accent-soft text-accent-text"
-                          : item.status === "SIMULATED_SENT"
-                            ? "bg-info-soft text-info-text"
-                            : item.status === "SKIPPED_POLICY"
-                              ? "bg-warning-soft text-warning-text"
-                              : "bg-danger-soft text-danger-text",
-                      )}
-                    >
-                      {item.status}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-fg-muted">
-                    To: <span className="font-mono text-fg-secondary">{item.recipientMasked}</span> ·{" "}
-                    {item.language.toUpperCase()}
-                    {item.externalUrl ? ` · ${item.externalUrl}` : ""}
-                  </p>
-                  {item.subject && (
-                    <p className="mt-1 font-semibold text-fg">{item.subject}</p>
-                  )}
-                  <p className="mt-1 whitespace-pre-line font-serif leading-relaxed text-fg-secondary">
-                    {item.bodyPreview}
-                  </p>
-                  <p className="mt-1 font-mono text-[10px] text-fg-muted">
-                    trace: {item.traceId} · {formatDate(item.createdAt.slice(0, 10), locale)}
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* Mock Webhooks & AI_SYSTEM Audit Trail */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
-          <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-            <Webhook className="h-4 w-4 text-accent-text" aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-fg">{t("officerOps.mockWebhooksTitle")}</h3>
-          </div>
-          {mockWebhooks.length === 0 ? (
-            <p className="mt-3 text-xs text-fg-muted">{t("officerOps.mockWebhooksEmpty")}</p>
-          ) : (
-            <ul className="mt-3 space-y-2 text-xs">
-              {mockWebhooks.map((w) => (
-                <li
-                  key={w.id}
-                  className="rounded-xl border border-border-subtle bg-surface-elevated p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-fg">{w.mockWebhookId}</span>
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                        w.status === "MOCK_SENT"
-                          ? "bg-accent-soft text-accent-text"
-                          : "bg-warning-soft text-warning-text",
-                      )}
-                    >
-                      {w.status}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-fg-secondary">
-                    {w.eventType} · {w.departmentName}
-                  </p>
-                  <p className="mt-0.5 font-mono text-[10px] text-fg-muted">trace: {w.traceId}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
-          <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
-            <ShieldAlert className="h-4 w-4 text-info-text" aria-hidden="true" />
-            <h3 className="text-sm font-semibold text-fg">{t("officerOps.auditTrailTitle")}</h3>
-          </div>
-          {auditLogs.length === 0 ? (
-            <p className="mt-3 text-xs text-fg-muted">{t("officerOps.auditTrailEmpty")}</p>
-          ) : (
-            <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1 text-xs">
-              {auditLogs.map((l) => (
-                <li
-                  key={l.id}
-                  className="rounded-xl border border-border-subtle bg-surface-elevated p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-info-text">{l.action}</span>
-                    <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-fg-secondary">
-                      {l.actor}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-fg-secondary">{l.reasoning}</p>
-                  <p className="mt-0.5 font-mono text-[10px] text-fg-muted">trace: {l.traceId}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
     </div>
   );
 }

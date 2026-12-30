@@ -47,6 +47,7 @@ export const officerNavItems: NavItem[] = [
   { key: "overview", label: "Overview", href: "/officer" },
   { key: "assignedGrievances", label: "Grievances", href: "/officer/grievances" },
   { key: "incidents", label: "Incident Intelligence", href: "/officer/incidents" },
+  { key: "assistant", label: "AI Assistant", href: "/officer/assistant" },
   { key: "hotspots", label: "Geographic Hotspots", href: "/officer/hotspots" },
   { key: "departments", label: "Department Performance", href: "/officer/departments" },
   { key: "sla", label: "SLA & Escalations", href: "/officer/sla" },

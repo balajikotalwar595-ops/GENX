@@ -28,6 +28,7 @@ interface OfficerShellProps {
 function resolveOfficerActiveKey(pathname: string): string {
   if (pathname.startsWith("/officer/grievances")) return "assignedGrievances";
   if (pathname.startsWith("/officer/incidents")) return "incidents";
+  if (pathname.startsWith("/officer/assistant")) return "assistant";
   if (pathname.startsWith("/officer/hotspots")) return "hotspots";
   if (pathname.startsWith("/officer/departments")) return "departments";
   if (pathname.startsWith("/officer/sla")) return "sla";

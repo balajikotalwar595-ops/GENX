@@ -120,6 +120,13 @@ export interface OfficerIncidentItem {
   status: IncidentStatus;
   suggestedDepartment: string;
   relatedGrievanceIds: string[];
+  linkedComplaints?: Array<{
+    id: string;
+    title: string;
+    status: string;
+    submittedOn: string;
+    matchPercent?: number;
+  }>;
   impactSummary: string;
   coordinationActions: string[];
   relationshipSource:

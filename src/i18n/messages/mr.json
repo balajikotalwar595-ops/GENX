@@ -74,7 +74,8 @@
     "citizenPortal": "नागरिक पोर्टल",
     "previewWorkspace": "कार्यक्षेत्र",
     "returnToCitizen": "नागरिक पोर्टलवर परत जा",
-    "policies": "धोरण आवृत्त्या"
+    "policies": "धोरण आवृत्त्या",
+    "assistant": "AI सहाय्यक"
   },
   "pages": {
     "citizenDashboard": "नागरिक डॅशबोर्ड",
@@ -100,7 +101,8 @@
     "officerHistory": "निराकरण इतिहास",
     "officerReports": "अहवाल व विश्लेषण",
     "officerSettings": "अधिकारी सेटिंग्ज",
-    "officerPolicies": "धोरण आवृत्त्या"
+    "officerPolicies": "धोरण आवृत्त्या",
+    "officerAssistant": "AI सहाय्यक"
   },
   "privacy": {
     "eyebrow": "विश्वास व प्रशासन",
@@ -938,5 +940,26 @@
     "sweepingBtn": "खुली प्रकरणे तपासत आहे...",
     "riskPanelTitle": "खुल्या प्रकरणांचा SLA उल्लंघन जोखीम स्कोर",
     "riskPanelDesc": "उरलेले SLA तास आणि विभागाच्या ऐतिहासिक उल्लंघन दरावरून जोखीम स्कोर मोजला आहे."
+  },
+  "officerUx": {
+    "askAssistantBtn": "AI सहाय्यकाला विचारा",
+    "similarGroupTitle": "समान तक्रारी ({count})",
+    "linkedIncidentBadge": "जोडलेली घटना: {id}",
+    "matchLabel": "जुळणी",
+    "linkedCountBtn": "{count} जोडलेल्या तक्रारी",
+    "webhooksAuditTitle": "वेबहुक आणि ऑडिट लॉग"
+  },
+  "officerAssistant": {
+    "pageTitle": "अधिकारी AI सहाय्यक",
+    "pageDesc": "प्रकरणाचा सुटसुटीत 3-मुद्द्यांचा सारांश तयार करा किंवा 800 ऐतिहासिक तक्रारींमधून प्रश्न विचारा.",
+    "caseLabel": "सक्रिय प्रकरण",
+    "noCaseSelected": "सामान्य ऐतिहासिक RAG प्रश्न (विशिष्ट प्रकरण नाही)",
+    "summarizeBtn": "प्रकरण सारांश",
+    "emptyTitle": "प्रकरण किंवा जुन्या निराकरणाबाबत विचारा",
+    "emptyDesc": "एका क्लिकमध्ये 3-मुद्द्यांच्या सारांशासाठी प्रकरण निवडा किंवा GrievanceHistory वर आधारित प्रश्न विचारा. संवेदनशील प्रकरणाचा मूळ मजकूर Gemini ला पाठवला जात नाही.",
+    "inputPlaceholder": "या प्रकरणाबाबत, जुन्या निराकरणाबाबत किंवा SLA धोरणाबाबत विचारा...",
+    "sendBtn": "पाठवा",
+    "thinking": "प्रकरण आणि ऐतिहासिक माहिती तपासत आहे...",
+    "errorFallback": "अधिकारी AI सहाय्यक सध्या उपलब्ध नाही. कृपया पुन्हा प्रयत्न करा."
   }
 }

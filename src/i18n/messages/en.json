@@ -74,7 +74,8 @@
     "citizenPortal": "Citizen Portal",
     "previewWorkspace": "Workspace",
     "returnToCitizen": "Return to Citizen Portal",
-    "policies": "Policy Versions"
+    "policies": "Policy Versions",
+    "assistant": "AI Assistant"
   },
   "pages": {
     "citizenDashboard": "Citizen Dashboard",
@@ -100,7 +101,8 @@
     "officerHistory": "Resolution History",
     "officerReports": "Reports & Analytics",
     "officerSettings": "Officer Settings",
-    "officerPolicies": "Policy Versions"
+    "officerPolicies": "Policy Versions",
+    "officerAssistant": "AI Assistant"
   },
   "privacy": {
     "eyebrow": "Trust & Governance",
@@ -938,5 +940,26 @@
     "sweepingBtn": "Scanning Open Cases...",
     "riskPanelTitle": "Open-Case Breach Risk Scores",
     "riskPanelDesc": "Combines remaining SLA hours with each department's historical breach rate from GrievanceHistory."
+  },
+  "officerUx": {
+    "askAssistantBtn": "Ask AI Assistant",
+    "similarGroupTitle": "Similar Complaints ({count})",
+    "linkedIncidentBadge": "Linked Incident: {id}",
+    "matchLabel": "Match",
+    "linkedCountBtn": "{count} Linked Complaints",
+    "webhooksAuditTitle": "Webhooks & Audit Log"
+  },
+  "officerAssistant": {
+    "pageTitle": "Officer AI Assistant",
+    "pageDesc": "Generate a crisp 3-bullet case summary or ask grounded questions across the 800-row historical grievance memory.",
+    "caseLabel": "Active Case",
+    "noCaseSelected": "General historical RAG query (no specific case)",
+    "summarizeBtn": "Summarize Case",
+    "emptyTitle": "Ask about a case or past resolutions",
+    "emptyDesc": "Pick a case above for a one-click 3-bullet summary, or ask free-form questions powered by GrievanceHistory. Sensitive cases never send raw text to Gemini.",
+    "inputPlaceholder": "Ask about this case, past resolutions, or SLA policy...",
+    "sendBtn": "Send",
+    "thinking": "Analyzing case context and historical memory...",
+    "errorFallback": "Could not reach the Officer AI Assistant. Please retry."
   }
 }
