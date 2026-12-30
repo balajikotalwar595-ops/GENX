@@ -33,12 +33,29 @@ export function getPgPool(): Pool {
   return globalForPrisma.pgPool;
 }
 
+function hasCurrentModelDelegates(client: PrismaClient): boolean {
+  const candidate = client as unknown as Record<string, unknown>;
+  return (
+    typeof candidate.complaint === "object" &&
+    candidate.complaint !== null &&
+    typeof candidate.complaintEvidence === "object" &&
+    candidate.complaintEvidence !== null &&
+    typeof candidate.complaintTimeline === "object" &&
+    candidate.complaintTimeline !== null
+  );
+}
+
 export function getPrisma(): PrismaClient {
-  if (!globalForPrisma.prisma) {
-    const adapter = new PrismaPg(getPgPool());
-    globalForPrisma.prisma = new PrismaClient({ adapter });
+  const existing = globalForPrisma.prisma;
+  // Guard against stale PrismaClient singletons kept on globalThis during next dev HMR
+  // after schema changes / `prisma generate`.
+  if (existing && hasCurrentModelDelegates(existing)) {
+    return existing;
   }
-  return globalForPrisma.prisma;
+  const adapter = new PrismaPg(getPgPool());
+  const client = new PrismaClient({ adapter });
+  globalForPrisma.prisma = client;
+  return client;
 }
 
 export interface DbHealthResult {
