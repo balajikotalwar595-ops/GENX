@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, stepCountIs, tool } from "ai";
 import { z } from "zod";
+import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { getPrisma } from "@/backend/database/prisma";
 import { redactPiiForLlm } from "@/backend/security/piiRedactor";
 import {
@@ -72,6 +73,7 @@ export async function runOfficerAgentActions(idOrTicket: string): Promise<Office
   }
 
   const traceId = crypto.randomUUID();
+  const runStartMs = Date.now();
   const ps = complaint.policyState;
   const toolResults: ToolActionOutcome[] = [];
 
@@ -100,6 +102,18 @@ export async function runOfficerAgentActions(idOrTicket: string): Promise<Office
         await executeEscalateTool({ complaintId: complaint.id, traceId, model: null }),
       );
     }
+
+    void emitLangfuseSpan({
+      traceId,
+      name: "agent.run",
+      type: "agent",
+      startTimeMs: runStartMs,
+      endTimeMs: Date.now(),
+      model: null,
+      sensitive: true,
+      level: "WARNING",
+      metadata: { complaintId: complaint.id, toolCount: toolResults.length, withheldSensitive: true },
+    });
 
     return {
       traceId,
@@ -217,6 +231,18 @@ export async function runOfficerAgentActions(idOrTicket: string): Promise<Office
       },
     });
 
+    void emitLangfuseSpan({
+      traceId,
+      name: "agent.run",
+      type: "agent",
+      startTimeMs: runStartMs,
+      endTimeMs: Date.now(),
+      model: modelName,
+      sensitive: false,
+      output: { toolCount: toolResults.length, summary: text.trim().slice(0, 400) },
+      metadata: { complaintId: complaint.id, toolCount: toolResults.length, withheldSensitive: false },
+    });
+
     return {
       traceId,
       model: modelName,
@@ -240,6 +266,20 @@ export async function runOfficerAgentActions(idOrTicket: string): Promise<Office
         policyVersion: ps?.policyVersion ?? null,
         traceId,
         metadataJson: { errorCode: rateLimited ? "RATE_LIMITED_429" : "AI_UNAVAILABLE" },
+      },
+    });
+    void emitLangfuseSpan({
+      traceId,
+      name: "agent.run",
+      type: "agent",
+      startTimeMs: runStartMs,
+      endTimeMs: Date.now(),
+      model: modelName,
+      sensitive: false,
+      level: "ERROR",
+      metadata: {
+        complaintId: complaint.id,
+        errorCode: rateLimited ? "RATE_LIMITED_429" : "AI_UNAVAILABLE",
       },
     });
     throw new OfficerAgentError(

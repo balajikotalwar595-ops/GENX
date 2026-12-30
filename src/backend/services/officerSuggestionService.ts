@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, generateText } from "ai";
 import { z } from "zod";
+import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { getPrisma } from "@/backend/database/prisma";
 import { redactPiiForLlm } from "@/backend/security/piiRedactor";
 import type { Prisma } from "@/generated/prisma/client";
@@ -117,6 +118,22 @@ async function logAudit(params: {
       metadataJson: params.metadata
         ? (params.metadata as Prisma.InputJsonValue)
         : undefined,
+    },
+  });
+
+  void emitLangfuseSpan({
+    traceId: params.traceId,
+    name: `officer.suggestion.${params.action.toLowerCase()}`,
+    type: "generation",
+    startTimeMs: Date.now(),
+    model: params.model,
+    sensitive: params.action === "OFFICER_SUGGESTION_WITHHELD_SENSITIVE",
+    level: params.action === "OFFICER_SUGGESTION_FAILED" ? "ERROR" : "DEFAULT",
+    output: { reasoning: params.reasoning, confidence: params.confidence },
+    metadata: {
+      complaintId: params.complaintId,
+      policyVersion: params.policyVersion,
+      action: params.action,
     },
   });
 }

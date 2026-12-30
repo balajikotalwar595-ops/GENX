@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, generateText, streamText } from "ai";
+import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
 import {
   INTAKE_LIMITS,
@@ -345,6 +347,7 @@ export async function POST(request: Request): Promise<Response> {
         }
 
         let rawOutput: AiIntakeLlmRawOutput;
+        const turnStartMs = Date.now();
         try {
           const result = streamText({
             model: google(modelName),
@@ -478,6 +481,30 @@ export async function POST(request: Request): Promise<Response> {
           requestLocation: shouldRequestLocation,
           requestLocationReason: shouldRequestLocation ? output.requestLocationReason : null,
         };
+
+        void emitLangfuseSpan({
+          traceId: crypto.randomUUID(),
+          name: "intake.chat",
+          type: "generation",
+          startTimeMs: turnStartMs,
+          endTimeMs: Date.now(),
+          model: modelName,
+          sensitive: policy.emergency || policy.needsHumanReview,
+          input: {
+            locale,
+            messageCount: messages.length,
+            questionCount,
+            attachedFileCount: attachedFileCount ?? 0,
+          },
+          output: {
+            activeStep: normalizedPayload.activeStep,
+            readyForDraft: normalizedPayload.readyForDraft,
+            confidence: normalizedPayload.confidence,
+            needsHumanReview: policy.needsHumanReview,
+            emergency: policy.emergency,
+          },
+          metadata: { locale, emergency: policy.emergency, confidence: normalizedPayload.confidence },
+        });
 
         controller.enqueue(
           encodeNdjson({

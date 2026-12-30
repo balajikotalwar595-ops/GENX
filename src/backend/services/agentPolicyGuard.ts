@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { getPrisma } from "@/backend/database/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -58,6 +59,22 @@ async function logToolAudit(params: {
         allowed: params.allowed,
         ...(params.metadata ?? {}),
       } as Prisma.InputJsonValue,
+    },
+  });
+
+  void emitLangfuseSpan({
+    traceId: params.traceId,
+    name: `agent.tool.${params.toolName}`,
+    type: "tool",
+    startTimeMs: Date.now(),
+    model: params.model,
+    sensitive: Boolean(params.metadata?.sensitive),
+    level: params.allowed ? "DEFAULT" : "WARNING",
+    output: { allowed: params.allowed, reasoning: params.reasoning },
+    metadata: {
+      complaintId: params.complaintId,
+      policyVersion: params.policyVersion,
+      allowed: params.allowed,
     },
   });
 }
