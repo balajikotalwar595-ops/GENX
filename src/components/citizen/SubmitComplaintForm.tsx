@@ -37,6 +37,7 @@ import CurrentLocationInput, {
 } from "@/components/ui/CurrentLocationInput";
 import type { PolicyOptionsPayload } from "@/backend/services/policyOptionsService";
 import LocationPreviewMap from "./LocationPreviewMap";
+import LiveCameraCaptureDialog from "./LiveCameraCaptureDialog";
 import { EMERGENCY_NUMBER } from "@/backend/config/temporaryIntakePolicy";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
 import { createComplaintViaApi } from "@/lib/complaintStore";
@@ -186,6 +187,7 @@ export default function SubmitComplaintForm({
   const [submittedRecord, setSubmittedRecord] = useState<ComplaintDetail | null>(null);
   const [copiedId, setCopiedId] = useState<boolean>(false);
   const [lightboxFile, setLightboxFile] = useState<SelectedEvidenceFile | null>(null);
+  const [cameraOpen, setCameraOpen] = useState<boolean>(false);
 
   const isAnalyzingAny = files.some((f) => f.analyzing);
   const hasAiGeneratedEvidence = files.some(
@@ -872,10 +874,7 @@ export default function SubmitComplaintForm({
                   />
 
                   {files.length === 0 ? (
-                    <label
-                      htmlFor="evidence-input"
-                      className="flex cursor-pointer flex-col items-center justify-center px-4 py-8 text-center transition-colors hover:bg-accent-soft/30"
-                    >
+                    <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
                       <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface text-info-text ring-1 ring-border-subtle">
                         <Paperclip className="h-5 w-5" aria-hidden="true" />
                       </span>
@@ -885,7 +884,24 @@ export default function SubmitComplaintForm({
                       <span className="mt-1 text-xs text-fg-muted">
                         JPG, PNG, WebP, or PDF · Metadata &amp; AI authenticity check ({files.length}/{MAX_FILES})
                       </span>
-                    </label>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                        <label
+                          htmlFor="evidence-input"
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3.5 text-xs font-semibold text-fg shadow-xs transition-colors hover:border-brand-500 hover:text-brand-600"
+                        >
+                          <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                          Choose Files
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setCameraOpen(true)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-700"
+                        >
+                          <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                          Take Photo (Camera)
+                        </button>
+                      </div>
+                    </div>
                   ) : (
                     <div className="p-3 sm:p-4">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -902,13 +918,23 @@ export default function SubmitComplaintForm({
                           )}
                         </div>
                         {files.length < MAX_FILES && (
-                          <label
-                            htmlFor="evidence-input"
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-brand-500 hover:text-brand-600"
-                          >
-                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                            Add More
-                          </label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setCameraOpen(true)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-700"
+                            >
+                              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                              Take Photo
+                            </button>
+                            <label
+                              htmlFor="evidence-input"
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-brand-500 hover:text-brand-600"
+                            >
+                              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                              Add More
+                            </label>
+                          </div>
                         )}
                       </div>
 
@@ -1252,6 +1278,12 @@ export default function SubmitComplaintForm({
           </aside>
         </form>
       </div>
+
+      <LiveCameraCaptureDialog
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(file) => addSelectedFiles([file])}
+      />
 
       <Dialog
         open={lightboxFile !== null}

@@ -22,7 +22,7 @@ export const EMERGENCY_NUMBER = "112";
 export const INTAKE_LIMITS = {
   maxMessagesPerRequest: 16,
   maxMessageChars: 1500,
-  maxBodyBytes: 24 * 1024,
+  maxBodyBytes: 2 * 1024 * 1024, // 2 MB to support up to 4 compressed complaint photos
   maxQuickReplies: 4,
   rateLimitWindowSeconds: 60,
   rateLimitChatMaxRequests: 20,

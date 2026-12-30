@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth.response;
 
-  const parsedBody = await safeParseJson(request, 256 * 1024);
+  const parsedBody = await safeParseJson(request, 1536 * 1024);
   if (!parsedBody.ok) return parsedBody.response;
 
   try {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import {
   AlertTriangle,
   ArrowUp,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -36,8 +37,12 @@ import type { GeoCoordinates } from "@/components/ui/CurrentLocationInput";
 import type { PolicyOptionsPayload } from "@/backend/services/policyOptionsService";
 import type { LocalArchivedChat } from "./ComplaintIntakeShell";
 import type { FilesUpdater, SelectedEvidenceFile } from "./SubmitComplaintForm";
-import { analyzeEvidenceFileOnClient } from "@/lib/evidenceMetadata";
+import {
+  analyzeEvidenceFileOnClient,
+  createCompressedPreviewDataUrl,
+} from "@/lib/evidenceMetadata";
 import AiMessageActions from "./AiMessageActions";
+import LiveCameraCaptureDialog from "./LiveCameraCaptureDialog";
 import { useIntakeTts } from "./useIntakeTts";
 import { useVoiceRecorder, type VoiceErrorCode } from "./useVoiceRecorder";
 import {
@@ -69,6 +74,7 @@ import type {
   EvidencePreview,
 } from "@/types/dashboard";
 import type {
+  IntakeChatAttachment,
   IntakeChatMessage,
   IntakeDraft,
   IntakeFieldKey,
@@ -279,6 +285,15 @@ export default function AiIntakeAssistant({
   const aiAutoLocTriggeredRef = useRef<boolean>(false);
   const chatSectionRef = useRef<HTMLElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rawFilesRef = useRef<Map<string, File>>(new Map());
+  const [sentFileIds, setSentFileIds] = useState<string[]>([]);
+  const [cameraOpen, setCameraOpen] = useState<boolean>(false);
+
+  const pendingComposerFiles = files.filter((f) => !sentFileIds.includes(f.id));
+
+  useEffect(() => {
+    setSentFileIds([]);
+  }, [activeSessionId]);
 
   const startResizingHistory = (event: React.PointerEvent<HTMLDivElement>): void => {
     event.preventDefault();
@@ -632,8 +647,14 @@ export default function AiIntakeAssistant({
     snapshotBefore: IntakeTurnSnapshot;
     triggerTextForSafety: string;
     clearInput: boolean;
+    imagesForTurn?: Array<{
+      name: string;
+      mimeType: "image/jpeg" | "image/jpg" | "image/png" | "image/webp";
+      dataUrl: string;
+      aiVerdict?: string;
+    }>;
   }) => {
-    const { conversation, snapshotBefore, triggerTextForSafety, clearInput } = params;
+    const { conversation, snapshotBefore, triggerTextForSafety, clearInput, imagesForTurn } = params;
     if (inFlightRef.current || streaming) return;
     inFlightRef.current = true;
 
@@ -682,6 +703,7 @@ export default function AiIntakeAssistant({
           questionCount: Math.min(snapshotBefore.questionCount, MAX_AI_QUESTIONS),
           locationAlreadyShared: Boolean(geoCoords || snapshotBefore.draft.location.trim()),
           attachedFileCount: Math.min(files.length, MAX_UPLOAD_FILES),
+          ...(imagesForTurn && imagesForTurn.length > 0 ? { images: imagesForTurn.slice(0, 4) } : {}),
         }),
       });
 
@@ -804,9 +826,75 @@ export default function AiIntakeAssistant({
     }
   };
 
-  const sendFreeTextTurn = (textToSend: string) => {
+  const sendFreeTextTurn = async (textToSend: string) => {
     const trimmed = textToSend.trim();
-    if (!trimmed || inFlightRef.current || streaming) return;
+    const pendingNow = files.filter((f) => !sentFileIds.includes(f.id));
+    if ((!trimmed && pendingNow.length === 0) || inFlightRef.current || streaming) return;
+
+    const defaultPhotoPrompt: Record<Locale, string> = {
+      en: "Please analyze the attached photo and help draft my complaint.",
+      hi: "कृपया इस संलग्न फ़ोटो का विश्लेषण करें और मेरी शिकायत का ड्राफ्ट बनाने में मदद करें।",
+      mr: "कृपया या जोडलेल्या फोटोचे विश्लेषण करा आणि माझी तक्रार तयार करण्यात मदत करा.",
+    };
+    const finalText = trimmed || defaultPhotoPrompt[chatLocale];
+
+    // Ensure every pending image has a compressed previewDataUrl ready before calling /api/intake/chat.
+    const resolvedPendingAttachments: IntakeChatAttachment[] = [];
+    const dataUrlById = new Map<string, string>();
+
+    for (const file of pendingNow) {
+      if (!file.type.startsWith("image/")) continue;
+      let dataUrl = file.previewDataUrl;
+      if (!dataUrl) {
+        const raw = rawFilesRef.current.get(file.id);
+        if (raw) {
+          const compressed = await createCompressedPreviewDataUrl(raw);
+          if (compressed?.dataUrl) {
+            dataUrl = compressed.dataUrl;
+            onFilesChange((prev) =>
+              prev.map((entry) =>
+                entry.id === file.id ? { ...entry, previewDataUrl: dataUrl } : entry,
+              ),
+            );
+          }
+        }
+      }
+      if (dataUrl) {
+        dataUrlById.set(file.id, dataUrl);
+        resolvedPendingAttachments.push({
+          id: file.id,
+          name: file.name,
+          mimeType: file.type,
+          previewDataUrl: dataUrl,
+          aiVerdict: file.metadata?.aiAnalysis?.verdict,
+        });
+      }
+    }
+
+    // Collect all image attachments for this complaint (newly sent + previously sent) so Gemini sees them.
+    const imagesForTurn: Array<{
+      name: string;
+      mimeType: "image/jpeg" | "image/jpg" | "image/png" | "image/webp";
+      dataUrl: string;
+      aiVerdict?: string;
+    }> = [];
+
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) continue;
+      const dataUrl = dataUrlById.get(file.id) ?? file.previewDataUrl;
+      if (!dataUrl || !dataUrl.startsWith("data:image/")) continue;
+      imagesForTurn.push({
+        name: file.name,
+        mimeType: "image/jpeg",
+        dataUrl,
+        aiVerdict: file.metadata?.aiAnalysis?.verdict,
+      });
+    }
+
+    if (pendingNow.length > 0) {
+      const newlySentIds = pendingNow.map((f) => f.id);
+      setSentFileIds((prev) => Array.from(new Set([...prev, ...newlySentIds])));
+    }
 
     const snapshot = captureSnapshot();
     // Lock any previously unanswered option list when user chooses to type free text.
@@ -818,14 +906,18 @@ export default function AiIntakeAssistant({
     const userMsg: IntakeChatMessage = {
       id: makeMessageId(),
       role: "user",
-      content: trimmed,
+      content: finalText,
+      ...(resolvedPendingAttachments.length > 0
+        ? { attachments: resolvedPendingAttachments }
+        : {}),
       createdAt: new Date().toISOString(),
     };
     void executeChatTurn({
       conversation: [...lockedPrev, userMsg],
       snapshotBefore: snapshot,
-      triggerTextForSafety: trimmed,
+      triggerTextForSafety: finalText,
       clearInput: true,
+      imagesForTurn: imagesForTurn.length > 0 ? imagesForTurn : undefined,
     });
   };
 
@@ -943,10 +1035,8 @@ export default function AiIntakeAssistant({
     setInput(target.content);
   };
 
-  const handleAttachChange = (event: ChangeEvent<HTMLInputElement>): void => {
+  const processIncomingFiles = (picked: File[]): void => {
     setFileError(null);
-    const picked = Array.from(event.target.files ?? []);
-    event.target.value = "";
     if (picked.length === 0) return;
 
     const remainingSlots = MAX_UPLOAD_FILES - files.length;
@@ -984,16 +1074,33 @@ export default function AiIntakeAssistant({
     }
     if (acceptedPairs.length > 0) {
       const nextItems = acceptedPairs.map((pair) => pair.item);
+      for (const { item, raw } of acceptedPairs) {
+        rawFilesRef.current.set(item.id, raw);
+      }
       onFilesChange((prev) => [...prev, ...nextItems].slice(0, MAX_UPLOAD_FILES));
 
       for (const { item, raw } of acceptedPairs) {
+        // Generate compressed JPEG preview immediately (~30ms) so sending to AI works instantly.
+        if (raw.type.startsWith("image/")) {
+          void createCompressedPreviewDataUrl(raw).then((compressed) => {
+            if (!compressed?.dataUrl) return;
+            onFilesChange((prev) =>
+              prev.map((entry) =>
+                entry.id === item.id && !entry.previewDataUrl
+                  ? { ...entry, previewDataUrl: compressed.dataUrl }
+                  : entry,
+              ),
+            );
+          });
+        }
+
         void analyzeEvidenceFileOnClient(raw).then(({ previewDataUrl, metadata }) => {
           onFilesChange((prev) =>
             prev.map((entry) =>
               entry.id === item.id
                 ? {
                     ...entry,
-                    previewDataUrl,
+                    previewDataUrl: previewDataUrl ?? entry.previewDataUrl,
                     metadata,
                     analyzing: false,
                   }
@@ -1005,8 +1112,16 @@ export default function AiIntakeAssistant({
     }
   };
 
+  const handleAttachChange = (event: ChangeEvent<HTMLInputElement>): void => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    processIncomingFiles(picked);
+  };
+
   const removeAttachedFile = (id: string) => {
-    onFilesChange(files.filter((f) => f.id !== id));
+    rawFilesRef.current.delete(id);
+    setSentFileIds((prev) => prev.filter((item) => item !== id));
+    onFilesChange((prev) => prev.filter((f) => f.id !== id));
     setFileError(null);
   };
 
@@ -1661,7 +1776,10 @@ export default function AiIntakeAssistant({
                       <button
                         key={chip}
                         type="button"
-                        onClick={() => sendFreeTextTurn(chip)}
+                        onClick={() => {
+                          setInput(chip);
+                          textareaRef.current?.focus();
+                        }}
                         className="min-h-10 rounded-full border border-border-strong bg-surface px-4 py-2 text-left text-xs font-medium text-fg transition-colors hover:border-brand-500 hover:bg-accent-soft hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                       >
                         {chip}
@@ -1679,7 +1797,27 @@ export default function AiIntakeAssistant({
                 const isCopied = copiedUserMsgId === msg.id;
                 return (
                   <div key={msg.id} className="group flex flex-col items-end">
-                    <div className="max-w-[88%] rounded-3xl bg-[#f4f4f4] px-5 py-2.5 text-[15px] font-normal leading-[1.6] tracking-[-0.005em] text-[#0d0d0d] dark:bg-[#2f343f] dark:text-[#ececf1] sm:max-w-[75%]">
+                    <div className="max-w-[88%] rounded-3xl bg-[#f4f4f4] px-4 py-2.5 text-[15px] font-normal leading-[1.6] tracking-[-0.005em] text-[#0d0d0d] dark:bg-[#2f343f] dark:text-[#ececf1] sm:max-w-[75%]">
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-2">
+                          {msg.attachments.map((att) => (
+                            <div
+                              key={att.id}
+                              className="overflow-hidden rounded-xl border border-border-subtle bg-surface"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={att.previewDataUrl}
+                                alt={att.name}
+                                className="max-h-44 max-w-[220px] object-cover"
+                              />
+                              <p className="max-w-[220px] truncate px-2 py-1 text-[10px] font-medium text-fg-muted">
+                                {att.name}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <p className="whitespace-pre-line break-words">{msg.content}</p>
                     </div>
                     <div className="mt-1.5 flex items-center justify-end gap-1 pr-1.5">
@@ -1976,18 +2114,18 @@ export default function AiIntakeAssistant({
             />
 
             <div className="overflow-hidden rounded-2xl border border-border-subtle bg-surface-elevated transition-colors focus-within:border-brand-500 focus-within:bg-surface focus-within:ring-2 focus-within:ring-brand-500/20">
-              {/* Attached photo/file previews inside the composer box (never sent to LLM) */}
-              {files.length > 0 && (
+              {/* Unsent photo/file previews inside the composer box — sent to AI Vision on submit */}
+              {pendingComposerFiles.length > 0 && (
                 <div className="flex flex-wrap gap-2 border-b border-border-subtle/70 px-3 pb-2 pt-2.5">
-                  {files.map((file) => (
+                  {pendingComposerFiles.map((file) => (
                     <div
                       key={file.id}
                       className="group relative flex items-center gap-2 rounded-xl border border-border-subtle bg-surface p-1.5 pr-7"
                     >
-                      {file.previewUrl ? (
+                      {file.previewUrl || file.previewDataUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={file.previewUrl}
+                          src={file.previewUrl || file.previewDataUrl}
                           alt={file.name}
                           className="h-10 w-10 rounded-lg object-cover"
                         />
@@ -1996,9 +2134,12 @@ export default function AiIntakeAssistant({
                           <FileText className="h-4 w-4" aria-hidden="true" />
                         </span>
                       )}
-                      <div className="max-w-28 min-w-0">
+                      <div className="max-w-32 min-w-0">
                         <p className="truncate text-[11px] font-medium text-fg">{file.name}</p>
-                        <p className="text-[10px] text-fg-muted">{formatFileSize(file.size)}</p>
+                        <p className="text-[10px] text-fg-muted">
+                          {formatFileSize(file.size)}
+                          {file.type.startsWith("image/") ? " · Ready for AI" : ""}
+                        </p>
                       </div>
                       <button
                         type="button"
@@ -2121,6 +2262,17 @@ export default function AiIntakeAssistant({
 
                       <button
                         type="button"
+                        disabled={files.length >= MAX_UPLOAD_FILES || streaming}
+                        onClick={() => setCameraOpen(true)}
+                        aria-label="Take photo with camera"
+                        title="Take photo with camera"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-secondary transition-colors hover:bg-surface-subtle hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Camera className="h-4 w-4" aria-hidden="true" />
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={streaming}
                         onClick={() => {
                           tts.stop();
@@ -2164,7 +2316,7 @@ export default function AiIntakeAssistant({
                     ) : (
                       <button
                         type="submit"
-                        disabled={!input.trim()}
+                        disabled={!input.trim() && pendingComposerFiles.length === 0}
                         aria-label={t("aiIntake.sendBtn")}
                         title={t("aiIntake.sendBtn")}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:bg-border-strong disabled:text-fg-muted"
@@ -2353,6 +2505,12 @@ export default function AiIntakeAssistant({
           {feedbackToast}
         </div>
       )}
+
+      <LiveCameraCaptureDialog
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(file) => processIncomingFiles([file])}
+      />
 
       <Dialog
         open={confirmOpen}
