@@ -35,13 +35,22 @@ export function getPgPool(): Pool {
 
 function hasCurrentModelDelegates(client: PrismaClient): boolean {
   const candidate = client as unknown as Record<string, unknown>;
-  return (
-    typeof candidate.complaint === "object" &&
-    candidate.complaint !== null &&
-    typeof candidate.complaintEvidence === "object" &&
-    candidate.complaintEvidence !== null &&
-    typeof candidate.complaintTimeline === "object" &&
-    candidate.complaintTimeline !== null
+  const required = [
+    "complaint",
+    "complaintEvidence",
+    "complaintTimeline",
+    "policyVersion",
+    "policyDepartment",
+    "policyField",
+    "policyCategory",
+    "policyLocalRule",
+    "policyActivationLog",
+    "grievanceHistory",
+    "complaintPolicyState",
+    "complaintPolicyDecision",
+  ];
+  return required.every(
+    (name) => typeof candidate[name] === "object" && candidate[name] !== null,
   );
 }
 

@@ -36,6 +36,8 @@ model Complaint {
   updatedAt         DateTime            @updatedAt
   evidence         ComplaintEvidence[]
   timeline         ComplaintTimeline[]
+  policyState      ComplaintPolicyState?
+  policyDecisions  ComplaintPolicyDecision[]
 
   @@index([status])
   @@index([category])
@@ -68,6 +70,226 @@ model ComplaintTimeline {
   complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
 
   @@index([complaintId, stepOrder])
+}
+
+model PolicyVersion {
+  version            String                    @id
+  isActive           Boolean                   @default(false)
+  status             String                    @default("VALIDATED")
+  sourceDir          String
+  checksumSha256     String?
+  departmentCount    Int
+  categoryCount      Int
+  localRuleCount     Int                       @default(0)
+  fieldCount         Int                       @default(0)
+  hasLocalRules      Boolean                   @default(false)
+  hasFields          Boolean                   @default(false)
+  hasEvidenceMode    Boolean                   @default(false)
+  hasEscalationHours Boolean                   @default(false)
+  loadedAt           DateTime                  @default(now())
+  activatedAt        DateTime?
+  updatedAt          DateTime                  @updatedAt
+  departments        PolicyDepartment[]
+  fields             PolicyField[]
+  categories         PolicyCategory[]
+  localRules         PolicyLocalRule[]
+  complaintStates    ComplaintPolicyState[]
+  policyDecisions    ComplaintPolicyDecision[]
+
+  @@index([isActive])
+}
+
+model PolicyDepartment {
+  policyVersion       String
+  departmentId        String
+  departmentName      String
+  serviceScope        String
+  jurisdictionType    String
+  jurisdictionMapping String
+  contactEmailDemo    String
+  contactChannel      String
+  mockWebhookId       String
+  isRealContact       Boolean           @default(false)
+  notes               String
+  version             PolicyVersion     @relation(fields: [policyVersion], references: [version], onDelete: Cascade)
+  categories          PolicyCategory[]
+  localRules          PolicyLocalRule[]
+
+  @@id([policyVersion, departmentId])
+  @@index([departmentId])
+}
+
+model PolicyField {
+  policyVersion String
+  fieldId       String
+  prompt        String
+  type          String
+  constraint    String        @default("")
+  version       PolicyVersion @relation(fields: [policyVersion], references: [version], onDelete: Cascade)
+
+  @@id([policyVersion, fieldId])
+}
+
+model PolicyCategory {
+  policyVersion             String
+  categoryId                String
+  category                  String
+  subcategory               String
+  responsibleDepartmentId   String
+  responsibleDepartment     String
+  defaultAssignee           String
+  slaDays                   Int
+  sensitive                 Boolean
+  identityHiding            Boolean
+  defaultPriority           String
+  autoResolutionAllowed     Boolean
+  policyNote                String
+  requiredFields            String[]          @default([])
+  evidenceMode              String?
+  escalationHours           String?
+  supervisorEscalationHours Int               @default(24)
+  seniorEscalationHours     Int               @default(12)
+  version                   PolicyVersion     @relation(fields: [policyVersion], references: [version], onDelete: Cascade)
+  department                PolicyDepartment  @relation(fields: [policyVersion, responsibleDepartmentId], references: [policyVersion, departmentId], onDelete: Restrict)
+  localRules                PolicyLocalRule[]
+
+  @@id([policyVersion, categoryId])
+  @@index([policyVersion, responsibleDepartmentId])
+}
+
+model PolicyLocalRule {
+  policyVersion String
+  categoryId    String
+  taluka        String
+  departmentId  String
+  slaDays       Int
+  requireReview Boolean
+  version       PolicyVersion    @relation(fields: [policyVersion], references: [version], onDelete: Cascade)
+  category      PolicyCategory   @relation(fields: [policyVersion, categoryId], references: [policyVersion, categoryId], onDelete: Cascade)
+  department    PolicyDepartment @relation(fields: [policyVersion, departmentId], references: [policyVersion, departmentId], onDelete: Restrict)
+
+  @@id([policyVersion, categoryId, taluka])
+  @@index([policyVersion, taluka])
+}
+
+model PolicyActivationLog {
+  id                    String   @id @default(cuid())
+  policyVersion         String
+  eventType             String
+  previousActiveVersion String?
+  actor                 String   @default("CLI_LOADER")
+  summary               String
+  errorFile             String?
+  errorRow              Int?
+  errorField            String?
+  errorReason           String?
+  countsJson            Json?
+  checksumSha256        String?
+  createdAt             DateTime @default(now())
+
+  @@index([policyVersion, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model GrievanceHistory {
+  grievanceId           String                      @id
+  complaintText         String
+  categoryId            String
+  category              String
+  subcategory           String
+  departmentId          String
+  broadLocationTaluka   String
+  broadLocationLocality String
+  submissionDate        DateTime                    @db.Date
+  resolutionDate        DateTime?                   @db.Date
+  status                String
+  resolutionText        String?
+  citizenFeedback       String
+  priority              String
+  slaDays               Int
+  sensitive             Boolean
+  identityHiding        Boolean
+  resolutionActor       String
+  aiAutoClosed          Boolean
+  dataOrigin            String
+  embedding             Unsupported("vector(768)")?
+  importedAt            DateTime                    @default(now())
+
+  @@index([categoryId])
+  @@index([departmentId])
+  @@index([broadLocationTaluka])
+  @@index([status])
+  @@index([sensitive])
+  @@index([submissionDate])
+}
+
+model ComplaintPolicyState {
+  complaintId               String        @id
+  categoryId                String
+  taluka                    String
+  policyVersion             String
+  departmentId              String
+  departmentName            String
+  assignee                  String
+  slaDays                   Int
+  dueAt                     DateTime
+  needsHumanReview          Boolean
+  sensitive                 Boolean       @default(false)
+  identityHiding            Boolean       @default(false)
+  autoResolutionAllowed     Boolean       @default(false)
+  escalationLevel           Int           @default(0)
+  supervisorEscalationHours Int           @default(24)
+  seniorEscalationHours     Int           @default(12)
+  evidenceMode              String?
+  requiredFields            String[]      @default([])
+  answersJson               Json?
+  missingOrInvalidFields    String[]      @default([])
+  originalSubmittedAt       DateTime
+  requiresHumanIntervention Boolean       @default(false)
+  lastEvaluatedAt           DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
+  complaint                 Complaint     @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  version                   PolicyVersion @relation(fields: [policyVersion], references: [version], onDelete: Restrict)
+
+  @@index([policyVersion])
+  @@index([categoryId, taluka])
+  @@index([departmentId])
+  @@index([dueAt])
+  @@index([needsHumanReview])
+  @@index([escalationLevel])
+}
+
+model ComplaintPolicyDecision {
+  id                        String        @id @default(cuid())
+  complaintId               String
+  policyVersion             String
+  previousPolicyVersion     String?
+  triggerEvent              String
+  departmentId              String
+  departmentName            String
+  assignee                  String
+  slaDays                   Int
+  dueAt                     DateTime
+  previousDueAt             DateTime?
+  needsHumanReview          Boolean
+  sensitive                 Boolean
+  identityHiding            Boolean
+  autoResolutionAllowed     Boolean
+  escalationLevel           Int           @default(0)
+  previousEscalationLevel   Int?
+  supervisorEscalationHours Int           @default(24)
+  seniorEscalationHours     Int           @default(12)
+  evidenceMode              String?
+  requiredFields            String[]      @default([])
+  missingOrInvalidFields    String[]      @default([])
+  reason                    String
+  createdAt                 DateTime      @default(now())
+  complaint                 Complaint     @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  version                   PolicyVersion @relation(fields: [policyVersion], references: [version], onDelete: Restrict)
+
+  @@index([complaintId, createdAt])
+  @@index([policyVersion])
+  @@index([triggerEvent])
 }
 
 model AiChatSession {
