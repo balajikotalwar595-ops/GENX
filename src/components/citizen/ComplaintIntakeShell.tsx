@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FileEdit, Sparkles } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import AiIntakeAssistant from "./AiIntakeAssistant";
 import SubmitComplaintForm, { type SelectedEvidenceFile } from "./SubmitComplaintForm";
 import type { GeoCoordinates } from "@/components/ui/CurrentLocationInput";
@@ -46,6 +47,7 @@ export interface LocalArchivedChat {
   id: string;
   title: string;
   createdAt: string;
+  updatedAt?: string;
   messages: IntakeChatMessage[];
   draft: IntakeDraft;
   manualFields: ManualFieldsMap;
@@ -55,6 +57,10 @@ export interface LocalArchivedChat {
   draftReady: boolean;
   policy: PolicyAssessment | null;
   confidence: number | null;
+}
+
+function createSessionId(): string {
+  return `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function createInitialSharedState(): SharedDraftState {
@@ -71,10 +77,18 @@ function isSameValue(field: IntakeFieldKey, current: IntakeDraft, incoming: stri
 
 export default function ComplaintIntakeShell() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const [mode, setMode] = useState<IntakeMode>("ai");
   const [shared, setShared] = useState<SharedDraftState>(createInitialSharedState);
   const [geoCoords, setGeoCoords] = useState<GeoCoordinates | null>(null);
   const [files, setFiles] = useState<SelectedEvidenceFile[]>([]);
+
+  // Active AI chat session ID & PostgreSQL-persisted chat history
+  const [activeSessionId, setActiveSessionId] = useState<string>(createSessionId);
+  const [archivedSessions, setArchivedSessions] = useState<LocalArchivedChat[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState<boolean>(true);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const customTitlesRef = useRef<Record<string, string>>({});
 
   // Lifted AI chat state so switching between Fill with AI and Fill Manually keeps progress.
   const [messages, setMessages] = useState<IntakeChatMessage[]>([]);
@@ -84,8 +98,94 @@ export default function ComplaintIntakeShell() {
   const [draftReady, setDraftReady] = useState<boolean>(false);
   const [policy, setPolicy] = useState<PolicyAssessment | null>(null);
   const [confidence, setConfidence] = useState<number | null>(null);
-  // Temporary in-memory chat archive for Part 1 (replaced by PostgreSQL in Part 3).
-  const [archivedSessions, setArchivedSessions] = useState<LocalArchivedChat[]>([]);
+
+  // Load saved AI chat history from PostgreSQL on mount / auth change.
+  const refreshSessions = useCallback(async () => {
+    setLoadingHistory(true);
+    try {
+      const qs = user?.email ? `?email=${encodeURIComponent(user.email)}` : "";
+      const res = await fetch(`/api/intake/sessions${qs}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { sessions?: LocalArchivedChat[] };
+      if (Array.isArray(data.sessions)) {
+        setArchivedSessions(data.sessions);
+      }
+    } catch {
+      // ignore transient errors
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, [user?.email]);
+
+  useEffect(() => {
+    void refreshSessions();
+  }, [refreshSessions]);
+
+  // Auto-save active conversation to PostgreSQL whenever messages or draft update.
+  useEffect(() => {
+    if (messages.length === 0) return;
+
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      const firstUser =
+        messages.find((m) => m.role === "user" && !m.hiddenFromUi)?.content?.trim() ?? "";
+      const customTitle = customTitlesRef.current[activeSessionId];
+      const title = (customTitle || shared.draft.title.trim() || firstUser || "New Chat").slice(
+        0,
+        100,
+      );
+
+      void fetch("/api/intake/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: activeSessionId,
+          title,
+          userUid: user?.uid ?? undefined,
+          userEmail: user?.email ?? undefined,
+          messages,
+          draft: shared.draft,
+          manualFields: shared.manualFields,
+          activeStep,
+          skippedSteps,
+          questionCount,
+          draftReady,
+          policy,
+          confidence,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = (await res.json()) as { session?: LocalArchivedChat };
+          if (!data.session) return;
+          const saved = data.session;
+          setArchivedSessions((prev) => {
+            const rest = prev.filter((item) => item.id !== saved.id);
+            return [saved, ...rest].slice(0, 50);
+          });
+        })
+        .catch(() => {
+          // ignore transient save error
+        });
+    }, 450);
+
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [
+    activeSessionId,
+    activeStep,
+    confidence,
+    draftReady,
+    messages,
+    policy,
+    questionCount,
+    shared.draft,
+    shared.manualFields,
+    skippedSteps,
+    user?.email,
+    user?.uid,
+  ]);
 
   const handleManualFieldChange = useCallback(
     <K extends IntakeFieldKey>(field: K, value: IntakeDraft[K]) => {
@@ -174,7 +274,8 @@ export default function ComplaintIntakeShell() {
       const nextPending = { ...prev.pendingSuggestions };
       delete nextPending[field];
       return {
-        ...prev,
+        draft: prev.draft,
+        manualFields: prev.manualFields,
         pendingSuggestions: nextPending,
       };
     });
@@ -215,6 +316,7 @@ export default function ComplaintIntakeShell() {
       }
       return [];
     });
+    setActiveSessionId(createSessionId());
     setMessages([]);
     setActiveStep("issue");
     setSkippedSteps([]);
@@ -225,29 +327,7 @@ export default function ComplaintIntakeShell() {
   }, []);
 
   const resetConversationOnly = useCallback(() => {
-    const firstUser = messages.find((m) => m.role === "user")?.content?.trim() ?? "";
-    const hasContent =
-      messages.length > 0 ||
-      Boolean(shared.draft.title.trim() || shared.draft.description.trim() || shared.draft.location.trim());
-
-    if (hasContent) {
-      const archiveEntry: LocalArchivedChat = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        title: (shared.draft.title.trim() || firstUser || "Previous chat").slice(0, 80),
-        createdAt: new Date().toISOString(),
-        messages,
-        draft: shared.draft,
-        manualFields: shared.manualFields,
-        activeStep,
-        skippedSteps,
-        questionCount,
-        draftReady,
-        policy,
-        confidence,
-      };
-      setArchivedSessions((prev) => [archiveEntry, ...prev].slice(0, 20));
-    }
-
+    setActiveSessionId(createSessionId());
     setMessages([]);
     setActiveStep("issue");
     setSkippedSteps([]);
@@ -256,17 +336,70 @@ export default function ComplaintIntakeShell() {
     setPolicy(null);
     setConfidence(null);
     setShared(createInitialSharedState());
-  }, [
-    activeStep,
-    confidence,
-    draftReady,
-    messages,
-    policy,
-    questionCount,
-    shared.draft,
-    shared.manualFields,
-    skippedSteps,
-  ]);
+  }, []);
+
+  const handleSelectSession = useCallback((session: LocalArchivedChat) => {
+    setActiveSessionId(session.id);
+    if (session.title) {
+      customTitlesRef.current[session.id] = session.title;
+    }
+    setMessages(session.messages);
+    setShared({
+      draft: { ...createInitialDraft(), ...session.draft },
+      manualFields: session.manualFields ?? {},
+      pendingSuggestions: {},
+    });
+    setActiveStep(session.activeStep || "issue");
+    setSkippedSteps(session.skippedSteps ?? []);
+    setQuestionCount(session.questionCount ?? 0);
+    setDraftReady(Boolean(session.draftReady));
+    setPolicy(session.policy ?? null);
+    setConfidence(session.confidence ?? null);
+  }, []);
+
+  const handleRenameSession = useCallback(async (id: string, nextTitle: string) => {
+    const cleaned = nextTitle.trim().slice(0, 120);
+    if (!cleaned) return;
+    customTitlesRef.current[id] = cleaned;
+    setArchivedSessions((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, title: cleaned } : item)),
+    );
+    try {
+      const res = await fetch(`/api/intake/sessions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: cleaned }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { session?: LocalArchivedChat };
+      if (data.session) {
+        const updated = data.session;
+        setArchivedSessions((prev) =>
+          prev.map((item) => (item.id === id ? updated : item)),
+        );
+      }
+    } catch {
+      // ignore transient rename errors
+    }
+  }, []);
+
+  const handleDeleteSession = useCallback(
+    async (id: string) => {
+      try {
+        const res = await fetch(`/api/intake/sessions/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) return;
+        setArchivedSessions((prev) => prev.filter((item) => item.id !== id));
+        if (id === activeSessionId) {
+          resetConversationOnly();
+        }
+      } catch {
+        // ignore transient delete errors
+      }
+    },
+    [activeSessionId, resetConversationOnly],
+  );
 
   return (
     <div className="space-y-5">
@@ -344,6 +477,12 @@ export default function ComplaintIntakeShell() {
             onSwitchToManual={() => setMode("manual")}
             onStartOver={resetConversationOnly}
             archivedCount={archivedSessions.length}
+            chatSessions={archivedSessions}
+            activeSessionId={activeSessionId}
+            loadingHistory={loadingHistory}
+            onSelectSession={handleSelectSession}
+            onRenameSession={handleRenameSession}
+            onDeleteSession={handleDeleteSession}
           />
         </div>
       ) : (
