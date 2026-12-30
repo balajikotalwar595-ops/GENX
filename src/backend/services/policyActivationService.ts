@@ -236,7 +236,7 @@ function getDataRoot(): string {
   return path.resolve(process.cwd(), "data");
 }
 
-function loadAndValidateSnapshot(
+export function loadAndValidateSnapshot(
   version: PolicyVersionKey,
   invalidMasterOverride?: InvalidV3File,
 ): ValidatedSnapshot {
