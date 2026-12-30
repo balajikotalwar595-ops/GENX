@@ -25,7 +25,6 @@ import {
   deleteComplaintViaApi,
   fetchComplaintByIdFromApi,
   fetchComplaintsFromApi,
-  getTicketCode,
 } from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
@@ -72,9 +71,9 @@ export default function TrackComplaintClient() {
         const found = await fetchComplaintByIdFromApi(queryId);
         if (active) setRemoteLookupMatch(found);
       } else if (dbRows.length > 0) {
-        const latestTicket = getTicketCode(dbRows[0]);
-        setInputId(latestTicket);
-        setSearchedId(latestTicket);
+        const latestId = dbRows[0].id;
+        setInputId(latestId);
+        setSearchedId(latestId);
       } else {
         setInputId("");
         setSearchedId("");
@@ -104,21 +103,25 @@ export default function TrackComplaintClient() {
   const match = useMemo(() => {
     const q = searchedId.trim().toLowerCase();
     if (!q) return undefined;
-    // Match by either Complaint ID (NXC-...) or unique algorithmic Ticket ID (TKT-...).
+    // Match by unified Complaint ID (also matches legacy DB ticketCode for old shared links).
     const localHit =
       allComplaints.find(
         (item) =>
-          item.id.toLowerCase() === q || getTicketCode(item).toLowerCase() === q,
+          item.id.toLowerCase() === q ||
+          (item.ticketCode ? item.ticketCode.toLowerCase() === q : false),
       ) ??
       allComplaints.find(
         (item) =>
-          item.id.toLowerCase().includes(q) || getTicketCode(item).toLowerCase().includes(q),
+          item.id.toLowerCase().includes(q) ||
+          (item.ticketCode ? item.ticketCode.toLowerCase().includes(q) : false),
       );
     if (localHit) return localHit;
     if (
       remoteLookupMatch &&
       (remoteLookupMatch.id.toLowerCase().includes(q) ||
-        getTicketCode(remoteLookupMatch).toLowerCase().includes(q))
+        (remoteLookupMatch.ticketCode
+          ? remoteLookupMatch.ticketCode.toLowerCase().includes(q)
+          : false))
     ) {
       return remoteLookupMatch;
     }
@@ -191,7 +194,7 @@ export default function TrackComplaintClient() {
       setDeleteDialogOpen(false);
       setDetailsOpen(false);
 
-      const nextId = remaining[0] ? getTicketCode(remaining[0]) : "";
+      const nextId = remaining[0] ? remaining[0].id : "";
       setInputId(nextId);
       setSearchedId(nextId);
       updateTrackQueryParam(nextId);
@@ -239,20 +242,19 @@ export default function TrackComplaintClient() {
           <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-fg-muted">Your Tickets:</span>
             {quickPickItems.map((item) => {
-              const ticket = getTicketCode(item);
               const active = match?.id === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => quickPick(ticket)}
+                  onClick={() => quickPick(item.id)}
                   className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
                     active
                       ? "border-brand-600 bg-accent-soft text-accent-text"
                       : "border-info-ring bg-info-soft text-info-text hover:opacity-85"
                   }`}
                 >
-                  {ticket}
+                  {item.id}
                 </button>
               );
             })}
@@ -321,9 +323,6 @@ export default function TrackComplaintClient() {
               <div className="flex flex-wrap items-center gap-2">
                 <PriorityBadge priority={match.priority} />
                 <StatusBadge status={match.status} />
-                <span className="inline-flex items-center rounded-md border border-accent-ring bg-accent-soft px-2 py-0.5 font-mono text-xs font-semibold text-accent-text">
-                  {getTicketCode(match)}
-                </span>
               </div>
             </div>
 

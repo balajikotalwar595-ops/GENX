@@ -5,7 +5,6 @@ import { ArrowRight, Calendar, Eye, Plus, Ticket } from "lucide-react";
 import StatusBadge from "./StatusBadge";
 import TicketDetailsModal from "@/components/citizen/TicketDetailsModal";
 import Button from "@/components/ui/Button";
-import { getTicketCode } from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { ComplaintDetail } from "@/types/dashboard";
@@ -78,9 +77,6 @@ export default function RecentComplaints({
                   <th scope="col" className="px-5 py-3">
                     {t("dashboard.colStatus")}
                   </th>
-                  <th scope="col" className="px-5 py-3">
-                    Ticket ID
-                  </th>
                   <th scope="col" className="px-5 py-3 text-right">
                     <span className="sr-only">{t("dashboard.colActions")}</span>
                   </th>
@@ -96,7 +92,15 @@ export default function RecentComplaints({
                     >
                       <td className="whitespace-nowrap px-5 py-4 font-mono text-xs font-semibold text-info-text">
                         <span className="inline-flex items-center gap-1.5">
-                          {complaint.id}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTicket(complaint)}
+                            title="View full complaint record"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-accent-ring bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-accent-text transition-colors hover:opacity-90"
+                          >
+                            <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            {complaint.id}
+                          </button>
                           {isNew && (
                             <span className="rounded bg-brand-600 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-white">
                               New
@@ -122,17 +126,6 @@ export default function RecentComplaints({
                       </td>
                       <td className="px-5 py-4">
                         <StatusBadge status={complaint.status} />
-                      </td>
-                      <td className="whitespace-nowrap px-5 py-4">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTicket(complaint)}
-                          title="View full complaint data for this Ticket ID"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-accent-ring bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-accent-text transition-colors hover:opacity-90"
-                        >
-                          <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          {getTicketCode(complaint)}
-                        </button>
                       </td>
                       <td className="px-5 py-4 text-right">
                         <Button
@@ -160,7 +153,14 @@ export default function RecentComplaints({
                 <li key={complaint.id} className="space-y-3 px-5 py-4">
                   <div className="flex items-start justify-between gap-3">
                     <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-info-text">
-                      {complaint.id}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTicket(complaint)}
+                        className="inline-flex items-center gap-1 rounded-md border border-accent-ring bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-text"
+                      >
+                        <Ticket className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        {complaint.id}
+                      </button>
                       {isNew && (
                         <span className="rounded bg-brand-600 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-white">
                           New
@@ -169,14 +169,6 @@ export default function RecentComplaints({
                     </span>
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
                       <StatusBadge status={complaint.status} />
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTicket(complaint)}
-                        className="inline-flex items-center gap-1 rounded-md border border-accent-ring bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-text"
-                      >
-                        <Ticket className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        {getTicketCode(complaint)}
-                      </button>
                     </div>
                   </div>
                   <div>

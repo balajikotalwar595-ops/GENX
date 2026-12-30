@@ -8,7 +8,6 @@ import Dialog from "@/components/ui/Dialog";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import StatusTimeline from "@/components/ui/StatusTimeline";
 import { useI18n } from "@/i18n/provider";
-import { getTicketCode } from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import type { ComplaintDetail } from "@/types/dashboard";
 
@@ -23,11 +22,11 @@ export default function TicketDetailsModal({ complaint, onClose }: TicketDetails
 
   if (!complaint) return null;
 
-  const ticketCode = getTicketCode(complaint);
+  const complaintId = complaint.id;
 
   const handleCopy = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(ticketCode);
+      await navigator.clipboard.writeText(complaintId);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -39,19 +38,19 @@ export default function TicketDetailsModal({ complaint, onClose }: TicketDetails
     <Dialog
       open={Boolean(complaint)}
       onClose={onClose}
-      title={`Ticket ${ticketCode}`}
-      description={`Complete complaint record · Ref ${complaint.id}`}
+      title={`ID ${complaintId}`}
+      description="Complete complaint record"
     >
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1 text-sm text-fg-secondary">
-        {/* Unique Ticket ID banner */}
+        {/* Unified Complaint / Tracking ID banner */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent-ring bg-accent-soft px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <Ticket className="h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
-                Unique Ticket ID
+                Complaint / Tracking ID
               </p>
-              <p className="font-mono text-sm font-bold text-accent-text">{ticketCode}</p>
+              <p className="font-mono text-sm font-bold text-accent-text">{complaintId}</p>
             </div>
           </div>
 
@@ -185,7 +184,7 @@ export default function TicketDetailsModal({ complaint, onClose }: TicketDetails
             Close
           </Button>
           <Button
-            href={`/track?id=${encodeURIComponent(ticketCode)}`}
+            href={`/track?id=${encodeURIComponent(complaintId)}`}
             variant="primary"
             size="sm"
           >

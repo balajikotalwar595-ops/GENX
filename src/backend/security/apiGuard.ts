@@ -107,7 +107,7 @@ export async function safeParseJson(
 }
 
 /**
- * Safely decodes and validates route ID parameters (`NXC-...` or `TKT-...`).
+ * Safely decodes and validates route ID parameters (`MH-NAN-VIS-2026-A7K2`, `NXC-...`, or legacy `TKT-...`).
  * Prevents malformed URI crashes and oversized/unsafe lookup strings.
  */
 export function sanitizeRouteId(raw: string): string | null {

@@ -16,44 +16,19 @@ function notifyComplaintsUpdated(): void {
   }
 }
 
-const CATEGORY_CODES: Record<ComplaintCategory, string> = {
-  "Roads & Infrastructure": "RDS",
-  "Water Supply": "WTR",
-  Sanitation: "SAN",
-  Electricity: "ELC",
-  "Public Safety": "SAF",
-  "Parks & Environment": "PRK",
-};
-
 /**
- * FNV-1a 32-bit hash encoded to fixed 6-character Base36 uppercase token.
- */
-function fnv1aBase36(seed: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(36).toUpperCase().padStart(6, "0").slice(-6);
-}
-
-/**
- * Returns the unique algorithmic Ticket ID for any complaint (e.g. TKT-SAN-4K9M2X).
- * Uses persisted `ticketCode` from PostgreSQL if present, otherwise derives a stable hash for sample rows.
+ * Returns the single unified Complaint / Tracking ID for any complaint
+ * (e.g. `MH-NAN-VIS-2026-A7K2`, or legacy `NXC-2026-2001`).
+ * Never generates a separate `TKT-...` code.
  */
 export function getTicketCode(complaint: {
   id: string;
   ticketCode?: string;
-  title: string;
-  category: ComplaintCategory;
-  submittedOn: string;
+  title?: string;
+  category?: ComplaintCategory;
+  submittedOn?: string;
 }): string {
-  if (complaint.ticketCode) return complaint.ticketCode;
-  const catCode = CATEGORY_CODES[complaint.category] ?? "CIV";
-  const token = fnv1aBase36(
-    `${complaint.id}|${complaint.category}|${complaint.title}|${complaint.submittedOn}`,
-  );
-  return `TKT-${catCode}-${token}`;
+  return complaint.id;
 }
 
 export interface CreateComplaintInput {
@@ -106,21 +81,21 @@ export async function createComplaintViaApi(
   }
 
   const saved = data.complaint;
-  const ticket = getTicketCode(saved);
+  const complaintId = saved.id;
 
   addNotification({
-    title: `Complaint Registered (${ticket})`,
+    title: `Complaint Registered (${complaintId})`,
     message: `"${saved.title}" saved in database under ${saved.ward} and queued for ${saved.department}.`,
     category: "Status",
-    complaintId: saved.id,
-    href: `/track?id=${encodeURIComponent(ticket)}`,
+    complaintId,
+    href: `/track?id=${encodeURIComponent(complaintId)}`,
   });
 
   notifyComplaintsUpdated();
   return saved;
 }
 
-/** Fetches a single complaint from PostgreSQL by Reference ID (NXC-...) or Ticket ID (TKT-...). */
+/** Fetches a single complaint from PostgreSQL by its unified ID (or legacy ID/ticketCode). */
 export async function fetchComplaintByIdFromApi(
   idOrTicket: string,
 ): Promise<ComplaintDetail | null> {
@@ -155,7 +130,7 @@ export async function deleteComplaintViaApi(
     title?: string;
   };
 
-  const label = data.ticketCode || data.id || idOrTicket;
+  const label = data.id || idOrTicket;
   const finalTitle = data.title || title;
 
   removeNotificationsForComplaint(data.id || idOrTicket);

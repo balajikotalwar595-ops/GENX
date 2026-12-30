@@ -142,7 +142,7 @@ function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
 
   // Privacy enforcement: NEVER expose complainant name, email, or UID on the Officer Portal.
   // Only complaint-related identifiers and routing context are shown to officers.
-  const citizenDetailsNote = `Ticket ${row.ticketCode} · ${row.category} · ${row.ward} · Verified Portal Filing`;
+  const citizenDetailsNote = `ID ${row.id} · ${row.category} · ${row.ward} · Verified Portal Filing`;
 
   const verificationOutcome =
     workflowStatus === "Resolved"
@@ -462,8 +462,8 @@ export function buildAuditEvents(rawRows: DbComplaintRow[]): AuditTimelineRecord
       eventType: "CREATION",
       timestampIso: row.createdAt.toISOString(),
       grievanceId: row.id,
-      actorLabel: `Citizen Portal (${row.ticketCode})`,
-      title: `Complaint ${row.id} (${row.ticketCode}) registered`,
+      actorLabel: "Citizen Portal",
+      title: `Complaint ${row.id} registered`,
       summary: `${row.title} — ${row.ward} (${row.category})`,
     });
 
@@ -705,7 +705,7 @@ function buildUpdatedTimelineSteps(
       stepOrder: 1,
       step: "Submitted",
       label: "Complaint Submitted",
-      description: `Registered under ${ward} with ticket ${ticketCode} (${complaintId}).`,
+      description: `Registered under ${ward} with ID ${complaintId}.`,
       date: createdDate,
       state: stepState(1),
     },

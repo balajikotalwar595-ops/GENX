@@ -15,7 +15,6 @@ import {
   COMPLAINTS_UPDATED_EVENT,
   deleteComplaintViaApi,
   fetchComplaintsFromApi,
-  getTicketCode,
 } from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
@@ -101,7 +100,7 @@ export default function ComplaintsExplorer() {
       if (category !== "all" && item.category !== category) return false;
       if (q) {
         const haystack =
-          `${item.id} ${getTicketCode(item)} ${item.title} ${item.category} ${item.ward} ${item.incidentRef ?? ""}`.toLowerCase();
+          `${item.id} ${item.ticketCode ?? ""} ${item.title} ${item.category} ${item.ward} ${item.incidentRef ?? ""}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -222,9 +221,6 @@ export default function ComplaintsExplorer() {
                   <th scope="col" className="px-5 py-3">
                     {t("dashboard.colStatus")}
                   </th>
-                  <th scope="col" className="px-5 py-3">
-                    Ticket ID
-                  </th>
                   <th scope="col" className="px-5 py-3 text-right">
                     <span className="sr-only">{t("dashboard.colActions")}</span>
                   </th>
@@ -237,9 +233,15 @@ export default function ComplaintsExplorer() {
                     className="transition-colors hover:bg-surface-elevated/60"
                   >
                     <td className="whitespace-nowrap px-5 py-4">
-                      <span className="block font-mono text-xs font-semibold text-info-text">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTicket(item)}
+                        title="View full complaint record"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-accent-ring bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-accent-text transition-colors hover:opacity-90"
+                      >
+                        <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         {item.id}
-                      </span>
+                      </button>
                       {item.incidentRef && (
                         <span className="mt-1 inline-flex items-center gap-1 rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] font-medium text-fg-muted">
                           <Layers className="h-2.5 w-2.5" aria-hidden="true" />
@@ -267,17 +269,6 @@ export default function ComplaintsExplorer() {
                     </td>
                     <td className="whitespace-nowrap px-5 py-4">
                       <StatusBadge status={item.status} />
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-4">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTicket(item)}
-                        title="View full complaint data for this Ticket ID"
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-accent-ring bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-accent-text transition-colors hover:opacity-90"
-                      >
-                        <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        {getTicketCode(item)}
-                      </button>
                     </td>
                     <td className="whitespace-nowrap px-5 py-4 text-right">
                       <div className="inline-flex items-center justify-end gap-2">
@@ -316,21 +307,18 @@ export default function ComplaintsExplorer() {
               <li key={item.id} className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-xs font-semibold text-info-text">
-                      {item.id}
-                    </span>
-                    <PriorityBadge priority={item.priority} />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                    <StatusBadge status={item.status} />
                     <button
                       type="button"
                       onClick={() => setSelectedTicket(item)}
                       className="inline-flex items-center gap-1 rounded-md border border-accent-ring bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-text"
                     >
                       <Ticket className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      {getTicketCode(item)}
+                      {item.id}
                     </button>
+                    <PriorityBadge priority={item.priority} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <StatusBadge status={item.status} />
                   </div>
                 </div>
 

@@ -210,7 +210,7 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
           },
           {
             title: "RAG Duplicate Suggestions (Never Auto-Merged)",
-            body: "Vector similarity search (PostgreSQL + pgvector) surfaces similar historical cases only to assist officer triage. Every citizen keeps their own unique Ticket ID (TKT-...) and complaints are never silently merged or deleted.",
+            body: "Vector similarity search (PostgreSQL + pgvector) surfaces similar historical cases only to assist officer triage. Every citizen keeps their own unique Complaint ID (e.g., MH-NAN-VIS-2026-A7K2) and complaints are never silently merged or deleted.",
           },
         ],
       },
@@ -442,7 +442,7 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
           },
           {
             title: "RAG समान मामले (कभी स्वतः मर्ज नहीं)",
-            body: "PostgreSQL + pgvector आधारित समान-मामला खोज केवल अधिकारियों की सहायता के लिए है। हर नागरिक का अपना अलग टिकट ID (TKT-...) सुरक्षित रहता है और शिकायतें कभी चुपचाप मर्ज या डिलीट नहीं होतीं।",
+            body: "PostgreSQL + pgvector आधारित समान-मामला खोज केवल अधिकारियों की सहायता के लिए है। हर नागरिक का अपना अलग शिकायत ID (जैसे MH-NAN-VIS-2026-A7K2) सुरक्षित रहता है और शिकायतें कभी चुपचाप मर्ज या डिलीट नहीं होतीं।",
           },
         ],
       },
@@ -674,7 +674,7 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
           },
           {
             title: "RAG समान प्रकरणे (कधीही आपोआप मर्ज नाहीत)",
-            body: "PostgreSQL + pgvector आधारित समान-प्रकरण शोध फक्त अधिकाऱ्यांच्या मदतीसाठी आहे. प्रत्येक नागरिकाचा स्वतंत्र तिकीट क्रमांक (TKT-...) कायम राहतो व तक्रारी कधीही परस्पर मर्ज किंवा हटवल्या जात नाहीत.",
+            body: "PostgreSQL + pgvector आधारित समान-प्रकरण शोध फक्त अधिकाऱ्यांच्या मदतीसाठी आहे. प्रत्येक नागरिकाचा स्वतंत्र तक्रार ID (उदा. MH-NAN-VIS-2026-A7K2) कायम राहतो व तक्रारी कधीही परस्पर मर्ज किंवा हटवल्या जात नाहीत.",
           },
         ],
       },

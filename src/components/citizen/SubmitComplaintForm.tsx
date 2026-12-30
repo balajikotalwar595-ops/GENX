@@ -39,7 +39,7 @@ import type { PolicyOptionsPayload } from "@/backend/services/policyOptionsServi
 import LocationPreviewMap from "./LocationPreviewMap";
 import { EMERGENCY_NUMBER } from "@/backend/config/temporaryIntakePolicy";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
-import { createComplaintViaApi, getTicketCode } from "@/lib/complaintStore";
+import { createComplaintViaApi } from "@/lib/complaintStore";
 import {
   detectCurrentLocationAdvanced,
   queryGeolocationPermission,
@@ -456,7 +456,7 @@ export default function SubmitComplaintForm({
   const handleCopyTicketId = async (): Promise<void> => {
     if (!submittedRecord) return;
     try {
-      await navigator.clipboard.writeText(getTicketCode(submittedRecord));
+      await navigator.clipboard.writeText(submittedRecord.id);
       setCopiedId(true);
       setTimeout(() => setCopiedId(false), 2000);
     } catch {
@@ -1422,13 +1422,10 @@ export default function SubmitComplaintForm({
             <div className="flex items-center justify-between gap-3 rounded-xl border border-accent-ring bg-accent-soft px-4 py-3">
               <div className="min-w-0">
                 <p className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
-                  Unique Ticket ID
+                  Complaint / Tracking ID
                 </p>
                 <p className="mt-0.5 font-mono text-base font-bold text-accent-text">
-                  {getTicketCode(submittedRecord)}
-                </p>
-                <p className="mt-0.5 font-mono text-[11px] text-fg-muted">
-                  Ref: {submittedRecord.id}
+                  {submittedRecord.id}
                 </p>
               </div>
               <button
@@ -1473,7 +1470,7 @@ export default function SubmitComplaintForm({
                 Submit Another
               </Button>
               <Button
-                href={`/track?id=${encodeURIComponent(getTicketCode(submittedRecord))}`}
+                href={`/track?id=${encodeURIComponent(submittedRecord.id)}`}
                 variant="primary"
               >
                 {t("submit.dialogTrack")}

@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import { getPrisma } from "@/backend/database/prisma";
 import {
+  generateCandidateComplaintId,
+  type ComplaintIdLocationInput,
+} from "@/backend/services/complaintId";
+import {
   evaluateActivePolicy,
   runComplaintIntelligencePipeline,
   type ComplaintIntelligenceOutput,
@@ -25,15 +29,6 @@ const CATEGORY_DEPARTMENTS: Record<ComplaintCategory, string> = {
   "Parks & Environment": "Parks & Horticulture Wing",
 };
 
-const CATEGORY_CODES: Record<ComplaintCategory, string> = {
-  "Roads & Infrastructure": "RDS",
-  "Water Supply": "WTR",
-  Sanitation: "SAN",
-  Electricity: "ELC",
-  "Public Safety": "SAF",
-  "Parks & Environment": "PRK",
-};
-
 function toIsoDate(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -45,29 +40,35 @@ function toTimeLabel(date: Date): string {
   return date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 }
 
-function generateUniqueTicketCode(category: ComplaintCategory): string {
-  const code = CATEGORY_CODES[category] ?? "CIV";
-  const token = crypto.randomBytes(4).toString("hex").toUpperCase().slice(0, 6);
-  return `TKT-${code}-${token}`;
-}
-
-async function generateUniqueComplaintId(): Promise<string> {
+async function generateUniqueComplaintId(
+  locationInput: ComplaintIdLocationInput,
+): Promise<string> {
   const prisma = getPrisma();
-  const year = new Date().getFullYear();
-  const count = await prisma.complaint.count();
-  let seq = 2001 + count;
 
   for (let attempt = 0; attempt < 50; attempt++) {
-    const candidate = `NXC-${year}-${seq}`;
-    const exists = await prisma.complaint.findUnique({
-      where: { id: candidate },
+    const candidate = generateCandidateComplaintId(locationInput, 4);
+    const exists = await prisma.complaint.findFirst({
+      where: {
+        OR: [{ id: candidate }, { ticketCode: candidate }],
+      },
       select: { id: true },
     });
     if (!exists) return candidate;
-    seq += 1;
   }
 
-  return `NXC-${year}-${crypto.randomInt(10000, 99999)}`;
+  // Fallback keeps non-sequential mixed alphanumeric anonymity even on extreme collision.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = generateCandidateComplaintId(locationInput, 6);
+    const exists = await prisma.complaint.findFirst({
+      where: {
+        OR: [{ id: candidate }, { ticketCode: candidate }],
+      },
+      select: { id: true },
+    });
+    if (!exists) return candidate;
+  }
+
+  return generateCandidateComplaintId(locationInput, 8);
 }
 
 type PrismaComplaintWithRelations = Awaited<ReturnType<typeof fetchOneRaw>>;
@@ -253,17 +254,15 @@ export async function createComplaintWithIntelligenceInDb(
   });
 
   const department = policy.departmentName || fallbackDepartment;
-  const id = await generateUniqueComplaintId();
-
-  let ticketCode = generateUniqueTicketCode(category);
-  for (let attempt = 0; attempt < 15; attempt++) {
-    const exists = await prisma.complaint.findUnique({
-      where: { ticketCode },
-      select: { id: true },
-    });
-    if (!exists) break;
-    ticketCode = generateUniqueTicketCode(category);
-  }
+  const id = await generateUniqueComplaintId({
+    taluka: policy.taluka !== "UNSPECIFIED" ? policy.taluka : payload.taluka || undefined,
+    ward: payload.ward,
+    location: payload.location,
+    landmark: payload.landmark || undefined,
+    year: submittedAt.getFullYear(),
+  });
+  // Store ONE unified canonical ID as both `id` (Complaint ID) and `ticketCode` (Ticket/Tracking ID).
+  const ticketCode = id;
 
   const today = toIsoDate(submittedAt);
 
@@ -307,7 +306,7 @@ export async function createComplaintWithIntelligenceInDb(
             stepOrder: 1,
             step: "Submitted",
             label: "Complaint Submitted",
-            description: `Registered under ${payload.ward} with ticket ${ticketCode} (${id}).`,
+            description: `Registered under ${payload.ward} with ID ${id}.`,
             date: today,
             state: "completed",
           },

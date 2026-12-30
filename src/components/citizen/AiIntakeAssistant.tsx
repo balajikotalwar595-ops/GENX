@@ -55,7 +55,7 @@ import {
   localizePolicySubcategory,
   localizeTaluka,
 } from "@/i18n/policyLabels";
-import { createComplaintViaApi, getTicketCode } from "@/lib/complaintStore";
+import { createComplaintViaApi } from "@/lib/complaintStore";
 import { cn, formatFileSize } from "@/lib/format";
 import {
   detectCurrentLocationAdvanced,
@@ -2441,20 +2441,17 @@ export default function AiIntakeAssistant({
             <div className="flex items-center justify-between gap-3 rounded-xl border border-accent-ring bg-accent-soft px-4 py-3">
               <div className="min-w-0">
                 <p className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
-                  Unique Ticket ID
+                  Complaint / Tracking ID
                 </p>
                 <p className="mt-0.5 font-mono text-base font-bold text-accent-text">
-                  {getTicketCode(aiSubmittedRecord)}
-                </p>
-                <p className="mt-0.5 font-mono text-[11px] text-fg-muted">
-                  Ref: {aiSubmittedRecord.id}
+                  {aiSubmittedRecord.id}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => {
                   void navigator.clipboard
-                    ?.writeText(getTicketCode(aiSubmittedRecord))
+                    ?.writeText(aiSubmittedRecord.id)
                     .then(() => {
                       setCopiedAiTicket(true);
                       setTimeout(() => setCopiedAiTicket(false), 2000);
@@ -2500,7 +2497,7 @@ export default function AiIntakeAssistant({
                 New Complaint
               </Button>
               <Button
-                href={`/track?id=${encodeURIComponent(getTicketCode(aiSubmittedRecord))}`}
+                href={`/track?id=${encodeURIComponent(aiSubmittedRecord.id)}`}
                 variant="primary"
               >
                 {t("submit.dialogTrack")}
