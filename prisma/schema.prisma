@@ -335,6 +335,19 @@ model AiChatSession {
   @@index([updatedAt])
 }
 
+model OfficerChatSession {
+  id           String   @id
+  title        String
+  officerUid   String
+  activeCaseId String?
+  messagesJson Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([officerUid, updatedAt])
+  @@index([activeCaseId])
+}
+
 model ComplaintEmbedding {
   complaintId String                      @id
   model       String

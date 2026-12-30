@@ -49,6 +49,7 @@ function hasCurrentModelDelegates(client: PrismaClient): boolean {
     "complaintPolicyState",
     "complaintPolicyDecision",
     "aiChatSession",
+    "officerChatSession",
     "complaintEmbedding",
     "complaintSimilarCase",
     "duplicateSuggestion",
