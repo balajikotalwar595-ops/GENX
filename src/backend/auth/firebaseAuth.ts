@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { secureJson } from "@/backend/security/apiGuard";
+import { secureJson, verifyCsrfOrigin } from "@/backend/security/apiGuard";
 
 export type UserRole = "CITIZEN" | "OFFICER";
 
@@ -348,6 +348,12 @@ export async function requireAuth(
       response: secureJson({ error: "Authentication required. Please sign in." }, 401),
     };
   }
+  const csrfBlocked = verifyCsrfOrigin(request, {
+    allowMissingHeaders: user.source === "bearer",
+  });
+  if (csrfBlocked) {
+    return { ok: false, response: csrfBlocked };
+  }
   return { ok: true, user };
 }
 
@@ -360,6 +366,12 @@ export async function requireOfficer(
       ok: false,
       response: secureJson({ error: "Authentication required. Please sign in." }, 401),
     };
+  }
+  const csrfBlocked = verifyCsrfOrigin(request, {
+    allowMissingHeaders: user.source === "bearer",
+  });
+  if (csrfBlocked) {
+    return { ok: false, response: csrfBlocked };
   }
   if (user.role !== "OFFICER") {
     return {
@@ -424,7 +436,7 @@ export function attachSessionCookie(
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_COOKIE_MAX_AGE_SEC,
-    secure: process.env.NODE_ENV === "production" && isHttpsRequest(request),
+    secure: process.env.NODE_ENV === "production" || isHttpsRequest(request),
   });
 }
 
@@ -434,6 +446,6 @@ export function clearSessionCookie(response: NextResponse, request: Request): vo
     sameSite: "lax",
     path: "/",
     maxAge: 0,
-    secure: process.env.NODE_ENV === "production" && isHttpsRequest(request),
+    secure: process.env.NODE_ENV === "production" || isHttpsRequest(request),
   });
 }

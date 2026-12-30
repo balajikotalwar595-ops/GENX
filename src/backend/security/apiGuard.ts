@@ -1,71 +1,127 @@
 import { NextResponse } from "next/server";
+import {
+  checkRateLimit as evaluateSlidingRateLimit,
+  getClientIp,
+  isTrustedProxyEnabled,
+} from "@/backend/security/rateLimit";
 
-interface RateBucket {
-  count: number;
-  resetAt: number;
-}
+export { getClientIp };
 
-const globalForRateLimit = globalThis as unknown as {
-  nextcivRateBuckets?: Map<string, RateBucket>;
-};
-
-const buckets =
-  globalForRateLimit.nextcivRateBuckets ??
-  (globalForRateLimit.nextcivRateBuckets = new Map<string, RateBucket>());
-
-const MAX_BUCKET_ENTRIES = 2000;
-
-export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return realIp || "local";
-}
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
- * Lightweight in-memory sliding-window rate limiter to protect PostgreSQL APIs from abuse/flooding.
+ * Unified sliding-window rate limiter wrapper returning a 429 NextResponse when exceeded.
+ * Pass `subjectKey` (e.g. `uid:${user.uid}`) on authenticated routes for per-account quotas.
  */
 export function checkRateLimit(
   request: Request,
   scope: string,
   maxRequests: number,
   windowMs: number,
+  subjectKey?: string,
 ): NextResponse | null {
-  const now = Date.now();
-  const key = `${scope}:${getClientIp(request)}`;
+  const subject = subjectKey?.trim() || getClientIp(request);
+  const res = evaluateSlidingRateLimit(scope, subject, {
+    maxRequests,
+    windowMs,
+  });
 
-  // Prune expired entries if map grows large
-  if (buckets.size > MAX_BUCKET_ENTRIES) {
-    for (const [k, v] of buckets) {
-      if (v.resetAt <= now) buckets.delete(k);
-    }
-  }
-
-  const current = buckets.get(key);
-  if (!current || current.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs });
-    return null;
-  }
-
-  if (current.count >= maxRequests) {
-    const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+  if (!res.allowed) {
     return NextResponse.json(
       { error: "Too many requests. Please wait a moment and try again." },
       {
         status: 429,
         headers: {
-          "Retry-After": String(retryAfterSec),
+          "Retry-After": String(res.retryAfterSeconds),
+          "X-RateLimit-Limit": String(res.limit),
+          "X-RateLimit-Remaining": "0",
           "Cache-Control": "no-store, max-age=0",
         },
       },
     );
   }
 
-  current.count += 1;
   return null;
+}
+
+function resolveExpectedRequestHost(request: Request): string | null {
+  if (isTrustedProxyEnabled()) {
+    const fwdHost = request.headers.get("x-forwarded-host");
+    if (fwdHost) {
+      const parts = fwdHost
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) return parts[0]!.toLowerCase();
+    }
+  }
+  const hostHeader = request.headers.get("host")?.trim();
+  if (hostHeader) return hostHeader.toLowerCase();
+  try {
+    return new URL(request.url).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verifies Origin / Referer and Sec-Fetch-Site on state-changing requests to block CSRF
+ * across cross-site and sibling-subdomain origins.
+ */
+export function verifyCsrfOrigin(
+  request: Request,
+  options?: { allowMissingHeaders?: boolean },
+): NextResponse | null {
+  const method = request.method.toUpperCase();
+  if (SAFE_METHODS.has(method)) return null;
+
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    return secureJson({ error: "Forbidden. Cross-origin request blocked." }, 403);
+  }
+
+  const expectedHost = resolveExpectedRequestHost(request);
+  if (!expectedHost) {
+    return secureJson({ error: "Forbidden. Unable to verify request host." }, 403);
+  }
+
+  const origin = request.headers.get("origin")?.trim();
+  if (origin) {
+    if (origin.toLowerCase() === "null") {
+      return secureJson({ error: "Forbidden. Null origin blocked." }, 403);
+    }
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (originHost !== expectedHost) {
+        return secureJson({ error: "Forbidden. Origin mismatch." }, 403);
+      }
+      return null;
+    } catch {
+      return secureJson({ error: "Forbidden. Malformed Origin header." }, 403);
+    }
+  }
+
+  const referer = request.headers.get("referer")?.trim();
+  if (referer) {
+    try {
+      const refererHost = new URL(referer).host.toLowerCase();
+      if (refererHost !== expectedHost) {
+        return secureJson({ error: "Forbidden. Referer origin mismatch." }, 403);
+      }
+      return null;
+    } catch {
+      return secureJson({ error: "Forbidden. Malformed Referer header." }, 403);
+    }
+  }
+
+  if (secFetchSite === "same-origin" || options?.allowMissingHeaders) {
+    return null;
+  }
+
+  return secureJson(
+    { error: "Forbidden. Missing same-origin verification headers." },
+    403,
+  );
 }
 
 /**

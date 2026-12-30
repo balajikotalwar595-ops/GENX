@@ -5,7 +5,7 @@ import {
   getVerifiedSession,
   verifyFirebaseIdToken,
 } from "@/backend/auth/firebaseAuth";
-import { checkRateLimit, secureJson } from "@/backend/security/apiGuard";
+import { checkRateLimit, secureJson, verifyCsrfOrigin } from "@/backend/security/apiGuard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +40,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const limited = checkRateLimit(request, "auth-session-post", 30, 60_000);
   if (limited) return limited;
+
+  const csrfBlocked = verifyCsrfOrigin(request, { allowMissingHeaders: true });
+  if (csrfBlocked) return csrfBlocked;
 
   const authHeader = request.headers.get("authorization") ?? "";
   if (!/^Bearer\s+\S+/i.test(authHeader)) {
@@ -78,6 +81,9 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const csrfBlocked = verifyCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
+
   const response = secureJson({ authenticated: false }, 200);
   clearSessionCookie(response, request);
   return response;

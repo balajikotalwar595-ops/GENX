@@ -1,9 +1,9 @@
 import { INTAKE_LIMITS } from "@/backend/config/temporaryIntakePolicy";
 
 /**
- * Shared in-memory sliding-window rate limiter for AI intake API routes.
- * Note: Per-instance memory limiter (suitable for local/single-node testing).
- * For multi-instance production on Vercel, back this with Redis/KV/database.
+ * Single unified in-memory sliding-window rate limiter for all NEXTCIV API routes.
+ * Note: Per-instance memory limiter (suitable for local/single-node deployments).
+ * For multi-instance horizontal scaling, back this helper with Redis/Upstash.
  */
 
 interface BucketEntry {
@@ -11,12 +11,12 @@ interface BucketEntry {
 }
 
 const globalForRateLimit = globalThis as typeof globalThis & {
-  __nextcivRateLimitBuckets?: Map<string, BucketEntry>;
+  __nextcivUnifiedRateLimitBuckets?: Map<string, BucketEntry>;
 };
 
 const buckets =
-  globalForRateLimit.__nextcivRateLimitBuckets ??
-  (globalForRateLimit.__nextcivRateLimitBuckets = new Map<string, BucketEntry>());
+  globalForRateLimit.__nextcivUnifiedRateLimitBuckets ??
+  (globalForRateLimit.__nextcivUnifiedRateLimitBuckets = new Map<string, BucketEntry>());
 
 const MAX_BUCKETS = 2000;
 
@@ -27,14 +27,51 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
 }
 
+export function isTrustedProxyEnabled(): boolean {
+  return (
+    process.env.TRUST_PROXY === "true" ||
+    process.env.TRUST_PROXY === "1" ||
+    Boolean(process.env.VERCEL)
+  );
+}
+
+/**
+ * Resolves a client IP bucket key WITHOUT trusting client-spoofable leftmost X-Forwarded-For values.
+ * Only inspects proxy headers when TRUST_PROXY=true/1 or VERCEL is set, and reads the RIGHTMOST
+ * proxy-appended hop rather than index 0.
+ */
 export function getClientIp(request: Request): string {
+  if (!isTrustedProxyEnabled()) {
+    return "local";
+  }
+
+  const vercelForwarded = request.headers.get("x-vercel-forwarded-for");
+  if (vercelForwarded) {
+    const hops = vercelForwarded
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hops.length > 0) {
+      return hops[hops.length - 1]!.slice(0, 64);
+    }
+  }
+
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const hops = forwarded
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hops.length > 0) {
+      return hops[hops.length - 1]!.slice(0, 64);
+    }
   }
+
   const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
+  if (realIp) {
+    return realIp.slice(0, 64);
+  }
+
   return "local";
 }
 
@@ -45,32 +82,40 @@ function readPositiveIntEnv(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function pruneExpired(now: number, windowMs: number): void {
+function pruneExpired(now: number, maxWindowMs: number): void {
   if (buckets.size < MAX_BUCKETS) return;
   for (const [key, entry] of buckets.entries()) {
-    const fresh = entry.timestamps.filter((ts) => now - ts < windowMs);
+    const fresh = entry.timestamps.filter((ts) => now - ts < maxWindowMs);
     if (fresh.length === 0) buckets.delete(key);
     else entry.timestamps = fresh;
+  }
+  // Hard cap against key-cardinality exhaustion
+  if (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey !== undefined) {
+      buckets.delete(oldestKey);
+    }
   }
 }
 
 export function checkRateLimit(
   routeKey: string,
-  clientIp: string,
-  options?: { maxRequests?: number; windowSeconds?: number },
+  subjectKey: string,
+  options?: { maxRequests?: number; windowSeconds?: number; windowMs?: number },
 ): RateLimitResult {
-  const windowSeconds =
-    options?.windowSeconds ??
-    readPositiveIntEnv("NEXTCIV_RATE_LIMIT_WINDOW_SEC", INTAKE_LIMITS.rateLimitWindowSeconds);
+  const windowMs =
+    options?.windowMs ??
+    (options?.windowSeconds ??
+      readPositiveIntEnv("NEXTCIV_RATE_LIMIT_WINDOW_SEC", INTAKE_LIMITS.rateLimitWindowSeconds)) *
+      1000;
   const limit =
     options?.maxRequests ??
     readPositiveIntEnv("NEXTCIV_RATE_LIMIT_CHAT_MAX", INTAKE_LIMITS.rateLimitChatMaxRequests);
 
-  const windowMs = windowSeconds * 1000;
   const now = Date.now();
-  pruneExpired(now, windowMs);
+  pruneExpired(now, Math.max(windowMs, 60_000));
 
-  const key = `${routeKey}:${clientIp}`;
+  const key = `${routeKey}:${subjectKey}`;
   const existing = buckets.get(key)?.timestamps ?? [];
   const fresh = existing.filter((ts) => now - ts < windowMs);
 
@@ -89,4 +134,8 @@ export function checkRateLimit(
     remaining: Math.max(0, limit - fresh.length),
     retryAfterSeconds: 0,
   };
+}
+
+export function resetRateLimitBucketsForTests(): void {
+  buckets.clear();
 }

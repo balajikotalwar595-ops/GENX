@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { FirebaseError } from "firebase/app";
 import {
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   updateProfile,
@@ -28,6 +29,28 @@ import { auth, googleProvider } from "@/lib/firebase";
 
 type AuthMode = "login" | "signup";
 type UserRole = "citizen" | "officer";
+
+/**
+ * Validates internal post-login redirect paths and blocks protocol-relative (`//`),
+ * backslash-normalized (`/\evil.com`), encoded-backslash, and cross-origin open redirects.
+ */
+export function sanitizeNextPath(rawNext: string | null | undefined): string | null {
+  if (!rawNext || typeof rawNext !== "string") return null;
+  const trimmed = rawNext.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  if (trimmed.includes("\\") || /%5c/i.test(trimmed)) return null;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+  try {
+    const base = "http://nextciv.internal";
+    const parsed = new URL(trimmed, base);
+    if (parsed.origin !== base) return null;
+    if (!parsed.pathname.startsWith("/") || parsed.pathname.startsWith("//")) return null;
+    if (parsed.pathname.includes("\\")) return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
 
 function getFirebaseErrorMessage(error: unknown): string {
   if (error instanceof FirebaseError) {
@@ -104,9 +127,9 @@ export default function LoginPage() {
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const rawNext = params.get("next");
-      if (rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")) {
-        setNextPath(rawNext);
+      const safeNext = sanitizeNextPath(params.get("next"));
+      if (safeNext) {
+        setNextPath(safeNext);
       }
       const from = params.get("from");
       if (from === "officer" || from === "citizen") {
@@ -152,6 +175,9 @@ export default function LoginPage() {
         const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
         if (name.trim()) {
           await updateProfile(credential.user, { displayName: name.trim() });
+        }
+        if (!credential.user.emailVerified) {
+          await sendEmailVerification(credential.user).catch(() => {});
         }
         signedInUser = credential.user;
       } else {
