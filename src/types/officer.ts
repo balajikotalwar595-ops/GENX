@@ -15,6 +15,7 @@ export type OfficerNavKey =
   | "sla"
   | "verification"
   | "audit"
+  | "notifications"
   | "settings";
 
 export type OfficerWorkflowStatus =
@@ -167,6 +168,22 @@ export interface OfficerAlertItem {
   title: string;
   grievanceId: string;
   date: string;
+}
+
+export type OfficerNotificationKind = "critical" | "overdue" | "review" | "update";
+
+export interface OfficerNotificationItem {
+  id: string;
+  kind: OfficerNotificationKind;
+  title: string;
+  message: string;
+  grievanceId: string;
+  ward: string;
+  department: string;
+  priority: ComplaintPriority;
+  workflowStatus: OfficerWorkflowStatus;
+  date: string; // ISO date YYYY-MM-DD
+  href: string;
 }
 
 export interface DepartmentPerformanceRow {

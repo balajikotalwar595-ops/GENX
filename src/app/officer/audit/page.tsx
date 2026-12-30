@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import AuditTimelineView from "@/components/officer/AuditTimelineView";
-import { officerAuditEvents } from "@/data/officer";
+import {
+  buildAuditEvents,
+  getOfficerGrievancesFromDb,
+} from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Audit Timeline (Officer Prototype)",
+  title: "Audit Timeline",
 };
 
-export default function OfficerAuditPage() {
+export default async function OfficerAuditPage() {
+  const { rawRows } = await getOfficerGrievancesFromDb();
+  const auditEvents = buildAuditEvents(rawRows);
+
   return (
     <OfficerShell pageTitleKey="pages.officerAudit">
       <div className="space-y-6">
@@ -19,9 +26,7 @@ export default function OfficerAuditPage() {
           descriptionKey="officerOps.auditDesc"
         />
 
-        <MockDataBanner messageKey="officerOps.auditBanner" />
-
-        <AuditTimelineView events={officerAuditEvents} />
+        <AuditTimelineView events={auditEvents} />
       </div>
     </OfficerShell>
   );

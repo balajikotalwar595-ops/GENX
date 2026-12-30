@@ -17,7 +17,6 @@ import { translateAuditEventType } from "./officerLabels";
 import EmptyState from "@/components/ui/EmptyState";
 import Button from "@/components/ui/Button";
 import { SelectFilter } from "@/components/ui/SearchAndFilters";
-import { MOCK_REFERENCE_DATE_ISO } from "@/data/officer";
 import { cn, formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { AuditEventType, AuditTimelineRecord } from "@/types/officer";
@@ -57,8 +56,6 @@ const EVENT_META: Record<AuditEventType, { Icon: LucideIcon; style: string }> = 
   },
 };
 
-const REF_MS = Date.parse(`${MOCK_REFERENCE_DATE_ISO}T23:59:59Z`);
-
 interface AuditTimelineViewProps {
   events: AuditTimelineRecord[];
 }
@@ -69,10 +66,11 @@ export default function AuditTimelineView({ events }: AuditTimelineViewProps) {
   const [days, setDays] = useState<string>("all");
 
   const filtered = useMemo(() => {
+    const nowMs = Date.now();
     return events.filter((e) => {
       if (eventType !== "all" && e.eventType !== eventType) return false;
       if (days !== "all") {
-        const ageDays = (REF_MS - Date.parse(e.timestampIso)) / 86400_000;
+        const ageDays = (nowMs - Date.parse(e.timestampIso)) / 86400_000;
         if (ageDays > Number(days)) return false;
       }
       return true;

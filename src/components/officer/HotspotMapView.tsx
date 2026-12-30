@@ -8,7 +8,6 @@ import EmptyState from "@/components/ui/EmptyState";
 import Button from "@/components/ui/Button";
 import { SelectFilter } from "@/components/ui/SearchAndFilters";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
-import { MOCK_REFERENCE_DATE_ISO } from "@/data/officer";
 import { useI18n } from "@/i18n/provider";
 import type { ComplaintPriority } from "@/types/dashboard";
 import type { OfficerGrievanceItem } from "@/types/officer";
@@ -27,8 +26,6 @@ interface HotspotMapViewProps {
   compact?: boolean;
 }
 
-const REF_MS = Date.parse(`${MOCK_REFERENCE_DATE_ISO}T23:59:59Z`);
-
 export default function HotspotMapView({ grievances, compact = false }: HotspotMapViewProps) {
   const { t, tCategory } = useI18n();
   const [severity, setSeverity] = useState<string>("all");
@@ -36,11 +33,12 @@ export default function HotspotMapView({ grievances, compact = false }: HotspotM
   const [days, setDays] = useState<string>("all");
 
   const filtered = useMemo(() => {
+    const nowMs = Date.now();
     return grievances.filter((item) => {
       if (severity !== "all" && item.priority !== severity) return false;
       if (category !== "all" && item.category !== category) return false;
       if (days !== "all") {
-        const ageDays = (REF_MS - Date.parse(`${item.submittedOn}T00:00:00Z`)) / 86400_000;
+        const ageDays = (nowMs - Date.parse(`${item.submittedOn}T00:00:00Z`)) / 86400_000;
         if (ageDays > Number(days)) return false;
       }
       return true;

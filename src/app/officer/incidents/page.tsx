@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import IncidentManagementTable from "@/components/officer/IncidentManagementTable";
-import { officerIncidents } from "@/data/officer";
+import { getOfficerGrievancesFromDb } from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Incident Management (Officer Prototype)",
+  title: "Incident Management",
 };
 
-export default function OfficerIncidentsPage() {
+export default async function OfficerIncidentsPage() {
+  const { incidents } = await getOfficerGrievancesFromDb();
+
   return (
     <OfficerShell pageTitleKey="pages.officerIncidents">
       <div className="space-y-6">
@@ -19,9 +22,7 @@ export default function OfficerIncidentsPage() {
           descriptionKey="officerOps.incidentsDesc"
         />
 
-        <MockDataBanner messageKey="officerOps.incidentsBanner" />
-
-        <IncidentManagementTable incidents={officerIncidents} />
+        <IncidentManagementTable incidents={incidents} />
       </div>
     </OfficerShell>
   );

@@ -1,11 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Bell, CheckCheck, Info, Layers, ShieldCheck } from "lucide-react";
+import { Bell, CheckCheck, Info, Layers, ShieldCheck, Trash2 } from "lucide-react";
 import Button from "@/components/ui/Button";
 import EmptyState from "@/components/ui/EmptyState";
 import { cn, formatDate } from "@/lib/format";
+import {
+  clearAllNotifications,
+  deleteNotification,
+  loadNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  NOTIFICATIONS_UPDATED_EVENT,
+} from "@/lib/notificationStore";
 import { useI18n } from "@/i18n/provider";
 import type { NotificationItem } from "@/types/dashboard";
 
@@ -20,20 +28,47 @@ interface NotificationsClientProps {
   initialItems: NotificationItem[];
 }
 
-export default function NotificationsClient({ initialItems }: NotificationsClientProps) {
+export default function NotificationsClient({ initialItems: _initialItems }: NotificationsClientProps) {
   const { t, locale } = useI18n();
-  const [items, setItems] = useState<NotificationItem[]>(initialItems);
+  const [items, setItems] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<"all" | "unread">("all");
+
+  useEffect(() => {
+    const syncAndClearUnread = (): void => {
+      const latest = loadNotifications();
+      if (latest.some((item) => !item.read)) {
+        setItems(markAllNotificationsRead());
+      } else {
+        setItems(latest);
+      }
+    };
+
+    syncAndClearUnread();
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, syncAndClearUnread);
+    window.addEventListener("storage", syncAndClearUnread);
+    return () => {
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, syncAndClearUnread);
+      window.removeEventListener("storage", syncAndClearUnread);
+    };
+  }, []);
 
   const unreadCount = items.filter((item) => !item.read).length;
   const visible = filter === "unread" ? items.filter((item) => !item.read) : items;
 
-  const markRead = (id: string): void => {
-    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, read: true } : item)));
+  const handleMarkRead = (id: string): void => {
+    setItems(markNotificationRead(id));
   };
 
-  const markAllRead = (): void => {
-    setItems((prev) => prev.map((item) => ({ ...item, read: true })));
+  const handleMarkAllRead = (): void => {
+    setItems(markAllNotificationsRead());
+  };
+
+  const handleDelete = (id: string): void => {
+    setItems(deleteNotification(id));
+  };
+
+  const handleClearAll = (): void => {
+    setItems(clearAllNotifications());
   };
 
   const categoryLabel = (cat: NotificationItem["category"]): string => {
@@ -77,15 +112,28 @@ export default function NotificationsClient({ initialItems }: NotificationsClien
           </button>
         </div>
 
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={unreadCount === 0}
-          onClick={markAllRead}
-        >
-          <CheckCheck className="h-4 w-4" aria-hidden="true" />
-          {t("notifications.markAllRead")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={unreadCount === 0}
+            onClick={handleMarkAllRead}
+          >
+            <CheckCheck className="h-4 w-4" aria-hidden="true" />
+            {t("notifications.markAllRead")}
+          </Button>
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 text-xs font-medium text-danger-text transition-colors hover:border-danger-ring hover:bg-danger-soft"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Clear All
+            </button>
+          )}
+        </div>
       </div>
 
       {visible.length === 0 ? (
@@ -93,9 +141,15 @@ export default function NotificationsClient({ initialItems }: NotificationsClien
           title={t("notifications.emptyTitle")}
           description={t("notifications.emptyDesc")}
           action={
-            <Button variant="secondary" onClick={() => setFilter("all")}>
-              {t("notifications.showAll")}
-            </Button>
+            filter === "unread" && items.length > 0 ? (
+              <Button type="button" variant="secondary" onClick={() => setFilter("all")}>
+                {t("notifications.showAll")}
+              </Button>
+            ) : (
+              <Button href="/complaints/new" variant="primary">
+                Submit a Complaint
+              </Button>
+            )
           }
         />
       ) : (
@@ -138,6 +192,9 @@ export default function NotificationsClient({ initialItems }: NotificationsClien
                       {item.href && (
                         <Link
                           href={item.href}
+                          onClick={() => {
+                            if (!item.read) handleMarkRead(item.id);
+                          }}
                           className="font-medium text-info-text hover:underline"
                         >
                           {t("notifications.openRelated")}
@@ -147,15 +204,26 @@ export default function NotificationsClient({ initialItems }: NotificationsClien
                   </div>
                 </div>
 
-                {!item.read && (
+                <div className="flex shrink-0 items-center gap-2">
+                  {!item.read && (
+                    <button
+                      type="button"
+                      onClick={() => handleMarkRead(item.id)}
+                      className="rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-fg-secondary hover:bg-surface-elevated hover:text-fg"
+                    >
+                      {t("notifications.markRead")}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => markRead(item.id)}
-                    className="w-fit shrink-0 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-fg-secondary hover:bg-surface-elevated hover:text-fg"
+                    onClick={() => handleDelete(item.id)}
+                    aria-label="Delete notification"
+                    title="Delete notification"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface text-fg-muted transition-colors hover:border-danger-ring hover:bg-danger-soft hover:text-danger-text"
                   >
-                    {t("notifications.markRead")}
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
-                )}
+                </div>
               </li>
             );
           })}

@@ -1,14 +1,25 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
 import {
   accountNavItems as defaultAccountNav,
+  complaintDetails,
   navItems as defaultCitizenNav,
   UNREAD_NOTIFICATIONS_COUNT,
 } from "@/data/dashboard";
+import {
+  COMPLAINTS_UPDATED_EVENT,
+  fetchComplaintsFromApi,
+  loadDeletedSampleIds,
+  mergeDbAndSampleComplaints,
+} from "@/lib/complaintStore";
+import {
+  getUnreadNotificationsCount,
+  NOTIFICATIONS_UPDATED_EVENT,
+} from "@/lib/notificationStore";
 import { useI18n } from "@/i18n/provider";
 import type { NavItem } from "@/types/dashboard";
 
@@ -48,13 +59,64 @@ export default function DashboardShell({
   accountItems = defaultAccountNav,
   portalSubtitleKey = "brand.citizenSubtitle",
   notificationsHref = "/notifications",
-  unreadNotifications = UNREAD_NOTIFICATIONS_COUNT,
+  unreadNotifications = 0,
   footerLabelKey = "common.footerCitizen",
   footerNoticeKey = "common.sidebarNoticeCitizen",
 }: DashboardShellProps) {
   const pathname = usePathname();
   const { t } = useI18n();
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+  const [liveComplaintsCount, setLiveComplaintsCount] = useState<number | null>(null);
+  const [liveUnreadNotifications, setLiveUnreadNotifications] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const syncComplaints = async (): Promise<void> => {
+      const dbRows = await fetchComplaintsFromApi();
+      if (!active) return;
+      const merged = mergeDbAndSampleComplaints(
+        dbRows,
+        complaintDetails,
+        loadDeletedSampleIds(),
+      );
+      setLiveComplaintsCount(merged.length);
+    };
+    const syncNotifications = (): void => {
+      setLiveUnreadNotifications(getUnreadNotificationsCount());
+    };
+    const syncAll = (): void => {
+      void syncComplaints();
+      syncNotifications();
+    };
+    syncAll();
+    window.addEventListener(COMPLAINTS_UPDATED_EVENT, syncComplaints);
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, syncNotifications);
+    window.addEventListener("storage", syncAll);
+    return () => {
+      active = false;
+      window.removeEventListener(COMPLAINTS_UPDATED_EVENT, syncComplaints);
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, syncNotifications);
+      window.removeEventListener("storage", syncAll);
+    };
+  }, []);
+
+  const resolvedUnreadNotifications = liveUnreadNotifications ?? unreadNotifications;
+
+  const resolvedItems = useMemo(() => {
+    return items.map((item) => {
+      if (item.key === "complaints" && liveComplaintsCount !== null) {
+        return { ...item, badge: liveComplaintsCount };
+      }
+      if (item.key === "notifications") {
+        const count = liveUnreadNotifications ?? 0;
+        return {
+          ...item,
+          badge: count > 0 ? count : undefined,
+        };
+      }
+      return item;
+    });
+  }, [items, liveComplaintsCount, liveUnreadNotifications]);
 
   const computedActiveKey = activeKey ?? resolveCitizenNavKey(pathname);
   const resolvedPageTitle = pageTitle ?? t(pageTitleKey, pageTitleVars);
@@ -76,7 +138,7 @@ export default function DashboardShell({
   return (
     <div className="min-h-screen bg-app-bg text-fg">
       <Sidebar
-        items={items}
+        items={resolvedItems}
         accountItems={accountItems}
         activeKey={computedActiveKey}
         open={sidebarOpen}
@@ -88,7 +150,7 @@ export default function DashboardShell({
       <div className="flex min-h-screen min-w-0 flex-col lg:pl-64">
         <Topbar
           pageTitle={resolvedPageTitle}
-          unreadNotifications={unreadNotifications}
+          unreadNotifications={resolvedUnreadNotifications}
           notificationsHref={notificationsHref}
           onMenuClick={() => setSidebarOpen(true)}
         />

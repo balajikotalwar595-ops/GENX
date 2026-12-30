@@ -1,19 +1,24 @@
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import OfficerAnalytics from "@/components/officer/OfficerAnalytics";
 import {
-  illustrativeTrendData,
-  officerGrievances,
-  officerVerificationQueue,
-} from "@/data/officer";
+  buildTrendData,
+  buildVerificationQueue,
+  getOfficerGrievancesFromDb,
+} from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Reports & Analytics (Officer Prototype)",
+  title: "Reports & Analytics",
 };
 
-export default function OfficerReportsPage() {
+export default async function OfficerReportsPage() {
+  const { grievances } = await getOfficerGrievancesFromDb();
+  const verificationQueue = buildVerificationQueue(grievances);
+  const trendData = buildTrendData(grievances);
+
   return (
     <OfficerShell pageTitleKey="pages.officerReports">
       <div className="space-y-6">
@@ -23,12 +28,10 @@ export default function OfficerReportsPage() {
           descriptionKey="officerOps.reportsDesc"
         />
 
-        <MockDataBanner messageKey="officerOps.reportsBanner" />
-
         <OfficerAnalytics
-          grievances={officerGrievances}
-          verifications={officerVerificationQueue}
-          trend={illustrativeTrendData}
+          grievances={grievances}
+          verifications={verificationQueue}
+          trend={trendData}
         />
       </div>
     </OfficerShell>

@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import SlaEscalationsView from "@/components/officer/SlaEscalationsView";
-import { officerSlaRecords } from "@/data/officer";
+import {
+  buildSlaRecords,
+  getOfficerGrievancesFromDb,
+} from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "SLA & Escalations (Officer Prototype)",
+  title: "SLA & Escalations",
 };
 
-export default function OfficerSlaPage() {
+export default async function OfficerSlaPage() {
+  const { rawRows } = await getOfficerGrievancesFromDb();
+  const slaRecords = buildSlaRecords(rawRows);
+
   return (
     <OfficerShell pageTitleKey="pages.officerSla">
       <div className="space-y-6">
@@ -19,9 +26,7 @@ export default function OfficerSlaPage() {
           descriptionKey="officerOps.slaDesc"
         />
 
-        <MockDataBanner messageKey="officerOps.slaBanner" />
-
-        <SlaEscalationsView records={officerSlaRecords} />
+        <SlaEscalationsView records={slaRecords} />
       </div>
     </OfficerShell>
   );

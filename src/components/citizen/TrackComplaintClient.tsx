@@ -19,7 +19,13 @@ import PriorityBadge from "@/components/ui/PriorityBadge";
 import StatusTimeline from "@/components/ui/StatusTimeline";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
-import { deleteSubmittedComplaint, loadSubmittedComplaints } from "@/lib/complaintStore";
+import {
+  COMPLAINTS_UPDATED_EVENT,
+  deleteComplaintViaApi,
+  fetchComplaintByIdFromApi,
+  fetchComplaintsFromApi,
+  getTicketCode,
+} from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { ComplaintDetail } from "@/types/dashboard";
@@ -42,27 +48,48 @@ function updateTrackQueryParam(id: string): void {
 export default function TrackComplaintClient({ complaints }: TrackComplaintClientProps) {
   const { t, tCategory, tPriority, locale } = useI18n();
   const [submittedComplaints, setSubmittedComplaints] = useState<ComplaintDetail[]>([]);
+  const [remoteLookupMatch, setRemoteLookupMatch] = useState<ComplaintDetail | null>(null);
   const [inputId, setInputId] = useState<string>("NXC-2026-1048");
   const [searchedId, setSearchedId] = useState<string>("NXC-2026-1048");
   const [copiedId, setCopiedId] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean>(false);
+  const [deleting, setDeleting] = useState<boolean>(false);
 
-  // Load user-submitted complaints from localStorage & respect `?id=` query param on mount.
+  // Load citizen complaints from PostgreSQL & respect `?id=` query param on mount.
   useEffect(() => {
-    const stored = loadSubmittedComplaints();
-    setSubmittedComplaints(stored);
+    let active = true;
+    const loadFromDb = async (): Promise<void> => {
+      const dbRows = await fetchComplaintsFromApi();
+      if (!active) return;
+      setSubmittedComplaints(dbRows);
 
-    const params = new URLSearchParams(window.location.search);
-    const queryId = params.get("id")?.trim();
-    if (queryId) {
-      setInputId(queryId);
-      setSearchedId(queryId);
-    } else if (stored.length > 0) {
-      setInputId(stored[0].id);
-      setSearchedId(stored[0].id);
-    }
+      const params = new URLSearchParams(window.location.search);
+      const queryId = params.get("id")?.trim();
+      if (queryId) {
+        setInputId(queryId);
+        setSearchedId(queryId);
+        const found = await fetchComplaintByIdFromApi(queryId);
+        if (active) setRemoteLookupMatch(found);
+      } else if (dbRows.length > 0) {
+        const latestTicket = getTicketCode(dbRows[0]);
+        setInputId(latestTicket);
+        setSearchedId(latestTicket);
+      }
+    };
+    void loadFromDb();
+
+    const onUpdated = (): void => {
+      void fetchComplaintsFromApi().then((rows) => {
+        if (active) setSubmittedComplaints(rows);
+      });
+    };
+    window.addEventListener(COMPLAINTS_UPDATED_EVENT, onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener(COMPLAINTS_UPDATED_EVENT, onUpdated);
+    };
   }, []);
 
   const submittedIdSet = useMemo(
@@ -85,20 +112,42 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
   const match = useMemo(() => {
     const q = searchedId.trim().toLowerCase();
     if (!q) return undefined;
-    // Exact ID match first, then partial suffix/substring match (e.g. typing "1048").
-    return (
-      allComplaints.find((item) => item.id.toLowerCase() === q) ??
-      allComplaints.find((item) => item.id.toLowerCase().includes(q))
-    );
-  }, [allComplaints, searchedId]);
+    // Match by either Complaint ID (NXC-...) or unique algorithmic Ticket ID (TKT-...).
+    const localHit =
+      allComplaints.find(
+        (item) =>
+          item.id.toLowerCase() === q || getTicketCode(item).toLowerCase() === q,
+      ) ??
+      allComplaints.find(
+        (item) =>
+          item.id.toLowerCase().includes(q) || getTicketCode(item).toLowerCase().includes(q),
+      );
+    if (localHit) return localHit;
+    if (
+      remoteLookupMatch &&
+      (remoteLookupMatch.id.toLowerCase().includes(q) ||
+        getTicketCode(remoteLookupMatch).toLowerCase().includes(q))
+    ) {
+      return remoteLookupMatch;
+    }
+    return undefined;
+  }, [allComplaints, searchedId, remoteLookupMatch]);
 
-  const isLocalSubmission = match ? submittedIdSet.has(match.id) : false;
+  const isLocalSubmission = match
+    ? submittedIdSet.has(match.id) || remoteLookupMatch?.id === match.id
+    : false;
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     const cleaned = inputId.trim();
     setSearchedId(cleaned);
     updateTrackQueryParam(cleaned);
+    if (cleaned) {
+      const found = await fetchComplaintByIdFromApi(cleaned);
+      setRemoteLookupMatch(found);
+    } else {
+      setRemoteLookupMatch(null);
+    }
   };
 
   const quickPick = (id: string): void => {
@@ -138,17 +187,25 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
     }
   };
 
-  const handleConfirmDelete = (): void => {
+  const handleConfirmDelete = async (): Promise<void> => {
     if (!match || !isLocalSubmission) return;
-    const remaining = deleteSubmittedComplaint(match.id);
-    setSubmittedComplaints(remaining);
-    setDeleteDialogOpen(false);
-    setDetailsOpen(false);
+    setDeleting(true);
+    try {
+      const ok = await deleteComplaintViaApi(match.id, match.title);
+      if (!ok) return;
+      const remaining = submittedComplaints.filter((c) => c.id !== match.id);
+      setSubmittedComplaints(remaining);
+      setRemoteLookupMatch(null);
+      setDeleteDialogOpen(false);
+      setDetailsOpen(false);
 
-    const nextId = remaining[0]?.id ?? "";
-    setInputId(nextId);
-    setSearchedId(nextId);
-    updateTrackQueryParam(nextId);
+      const nextId = remaining[0] ? getTicketCode(remaining[0]) : "";
+      setInputId(nextId);
+      setSearchedId(nextId);
+      updateTrackQueryParam(nextId);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const quickPickItems = useMemo(() => {
@@ -276,9 +333,12 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
                   })}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <PriorityBadge priority={match.priority} />
                 <StatusBadge status={match.status} />
+                <span className="inline-flex items-center rounded-md border border-accent-ring bg-accent-soft px-2 py-0.5 font-mono text-xs font-semibold text-accent-text">
+                  {getTicketCode(match)}
+                </span>
               </div>
             </div>
 
@@ -535,11 +595,12 @@ export default function TrackComplaintClient({ complaints }: TrackComplaintClien
               </Button>
               <button
                 type="button"
-                onClick={handleConfirmDelete}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-danger-solid px-4 text-sm font-semibold text-white transition-colors hover:opacity-90"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-danger-solid px-4 text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:opacity-60"
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
-                Delete
+                {deleting ? "Deleting..." : "Delete"}
               </button>
             </div>
           </div>

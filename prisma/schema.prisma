@@ -1,8 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -10,4 +8,64 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+model Complaint {
+  id               String              @id
+  ticketCode       String              @unique
+  title            String
+  description      String
+  category          String
+  priority          String              @default("Medium")
+  status            String              @default("Pending")
+  workflowStatus    String              @default("Under Review")
+  ward              String
+  location          String
+  landmark          String?
+  department        String
+  lat               Float
+  lng               Float
+  submittedByUid    String?
+  submittedByName   String?
+  submittedByEmail  String?
+  verificationNote  String
+  resolutionSummary String?
+  resolutionNotes   String[]            @default([])
+  resolvedAt        DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  evidence         ComplaintEvidence[]
+  timeline         ComplaintTimeline[]
+
+  @@index([status])
+  @@index([category])
+  @@index([submittedByEmail])
+  @@index([createdAt])
+}
+
+model ComplaintEvidence {
+  id          String    @id @default(cuid())
+  complaintId String
+  fileName    String
+  kind        String    @default("Photo")
+  sizeLabel   String
+  note        String
+  createdAt   DateTime  @default(now())
+  complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@index([complaintId])
+}
+
+model ComplaintTimeline {
+  id          String    @id @default(cuid())
+  complaintId String
+  stepOrder   Int
+  step        String
+  label       String
+  description String
+  date        String?
+  state       String
+  complaint   Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@index([complaintId, stepOrder])
 }

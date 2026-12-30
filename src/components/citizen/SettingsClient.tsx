@@ -1,16 +1,454 @@
 "use client";
 
-import { Globe2, Monitor, Moon, Sun } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Bell,
+  BellRing,
+  Camera,
+  CheckCircle2,
+  ClipboardCheck,
+  Database,
+  Download,
+  Globe2,
+  LogOut,
+  MapPin,
+  Mic,
+  Monitor,
+  Moon,
+  Palette,
+  RefreshCw,
+  Shield,
+  SlidersHorizontal,
+  Sun,
+  Trash2,
+  UserRound,
+  XCircle,
+} from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { useTheme, type ThemePreference } from "@/components/theme/ThemeProvider";
+import Button from "@/components/ui/Button";
+import Dialog from "@/components/ui/Dialog";
+import { WARD_OPTIONS } from "@/data/dashboard";
 import { LOCALE_OPTIONS, type Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/provider";
+import { COMPLAINTS_UPDATED_EVENT, fetchComplaintsFromApi } from "@/lib/complaintStore";
 import { cn } from "@/lib/format";
+import {
+  clearAllNotifications,
+  loadNotifications,
+  NOTIFICATIONS_UPDATED_EVENT,
+} from "@/lib/notificationStore";
+
+type SettingsSection = "permissions" | "appearance" | "preferences" | "account";
+type PermissionStatusState = "granted" | "denied" | "prompt" | "unsupported" | "checking";
+
+interface PermissionStates {
+  camera: PermissionStatusState;
+  location: PermissionStatusState;
+  notifications: PermissionStatusState;
+  microphone: PermissionStatusState;
+  clipboard: PermissionStatusState;
+}
+
+interface CitizenPreferences {
+  statusAlerts: boolean;
+  incidentAlerts: boolean;
+  verificationReminders: boolean;
+  autoAttachWard: boolean;
+  defaultWard: string;
+  hideNameOnPublicMap: boolean;
+}
+
+const PREFS_STORAGE_KEY = "nextciv-citizen-prefs-v1";
+
+const DEFAULT_PREFS: CitizenPreferences = {
+  statusAlerts: true,
+  incidentAlerts: true,
+  verificationReminders: true,
+  autoAttachWard: true,
+  defaultWard: WARD_OPTIONS[4],
+  hideNameOnPublicMap: false,
+};
+
+function loadPrefs(): CitizenPreferences {
+  if (typeof window === "undefined") return DEFAULT_PREFS;
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<CitizenPreferences>) };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+async function queryBrowserPermission(name: string): Promise<PermissionStatusState> {
+  if (typeof navigator === "undefined" || !navigator.permissions?.query) {
+    return "prompt";
+  }
+  try {
+    const result = await navigator.permissions.query({ name: name as PermissionName });
+    return result.state;
+  } catch {
+    return "prompt";
+  }
+}
+
+function StatusPill({ state }: { state: PermissionStatusState }) {
+  if (state === "granted") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-semibold text-accent-text ring-1 ring-accent-ring">
+        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+        Allowed
+      </span>
+    );
+  }
+  if (state === "denied") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] font-semibold text-danger-text ring-1 ring-danger-ring">
+        <XCircle className="h-3 w-3" aria-hidden="true" />
+        Blocked
+      </span>
+    );
+  }
+  if (state === "unsupported") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-surface-elevated px-2.5 py-0.5 text-[11px] font-semibold text-fg-muted ring-1 ring-border-subtle">
+        Unsupported
+      </span>
+    );
+  }
+  if (state === "checking") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-surface-elevated px-2.5 py-0.5 text-[11px] font-medium text-fg-muted ring-1 ring-border-subtle">
+        Checking...
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-warning-text ring-1 ring-warning-ring">
+      Not Asked
+    </span>
+  );
+}
+
+function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  description: string;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-3.5 first:pt-0 last:pb-0">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-fg">{label}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">{description}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className={cn(
+          "relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500",
+          checked ? "bg-brand-600" : "bg-border-strong",
+        )}
+      >
+        <span
+          className={cn(
+            "inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform",
+            checked ? "translate-x-6" : "translate-x-1",
+          )}
+        />
+      </button>
+    </div>
+  );
+}
 
 export default function SettingsClient() {
+  const { user, logout } = useAuth();
   const { preference, resolvedTheme, setPreference } = useTheme();
   const { locale, setLocale, t } = useI18n();
 
-  // System first to reflect the first-visit default.
+  const [activeTab, setActiveTab] = useState<SettingsSection>("permissions");
+  const [permissions, setPermissions] = useState<PermissionStates>({
+    camera: "checking",
+    location: "checking",
+    notifications: "checking",
+    microphone: "checking",
+    clipboard: "checking",
+  });
+  const [requestingKey, setRequestingKey] = useState<keyof PermissionStates | null>(null);
+  const [permFeedback, setPermFeedback] = useState<string | null>(null);
+  const [prefs, setPrefs] = useState<CitizenPreferences>(DEFAULT_PREFS);
+  const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [storedStats, setStoredStats] = useState<{ complaints: number; notifications: number }>({
+    complaints: 0,
+    notifications: 0,
+  });
+  const [resetDialogOpen, setResetDialogOpen] = useState<boolean>(false);
+
+  const showToast = (message: string): void => {
+    setSavedToast(message);
+    setTimeout(() => setSavedToast(null), 2600);
+  };
+
+  const refreshPermissions = useCallback(async () => {
+    const hasMedia = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+    const hasGeo = typeof navigator !== "undefined" && "geolocation" in navigator;
+    const hasNotif = typeof window !== "undefined" && "Notification" in window;
+    const hasClipboard = typeof navigator !== "undefined" && Boolean(navigator.clipboard);
+
+    const [camera, location, microphone, clipboard] = await Promise.all([
+      hasMedia ? queryBrowserPermission("camera") : Promise.resolve<PermissionStatusState>("unsupported"),
+      hasGeo ? queryBrowserPermission("geolocation") : Promise.resolve<PermissionStatusState>("unsupported"),
+      hasMedia ? queryBrowserPermission("microphone") : Promise.resolve<PermissionStatusState>("unsupported"),
+      hasClipboard
+        ? queryBrowserPermission("clipboard-write")
+        : Promise.resolve<PermissionStatusState>("unsupported"),
+    ]);
+
+    let notifications: PermissionStatusState = "unsupported";
+    if (hasNotif) {
+      notifications =
+        Notification.permission === "default" ? "prompt" : (Notification.permission as PermissionStatusState);
+    }
+
+    setPermissions({ camera, location, notifications, microphone, clipboard });
+  }, []);
+
+  const refreshStorageCounts = useCallback(() => {
+    void fetchComplaintsFromApi().then((dbComplaints) => {
+      setStoredStats({
+        complaints: dbComplaints.length,
+        notifications: loadNotifications().length,
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    setPrefs(loadPrefs());
+    void refreshPermissions();
+    refreshStorageCounts();
+    window.addEventListener(COMPLAINTS_UPDATED_EVENT, refreshStorageCounts);
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, refreshStorageCounts);
+    window.addEventListener("storage", refreshStorageCounts);
+    return () => {
+      window.removeEventListener(COMPLAINTS_UPDATED_EVENT, refreshStorageCounts);
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, refreshStorageCounts);
+      window.removeEventListener("storage", refreshStorageCounts);
+    };
+  }, [refreshPermissions, refreshStorageCounts]);
+
+  const updatePref = <K extends keyof CitizenPreferences>(key: K, value: CitizenPreferences[K]) => {
+    setPrefs((prev) => {
+      const next = { ...prev, [key]: value };
+      try {
+        window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    showToast("Preference saved");
+  };
+
+  const requestPermission = async (key: keyof PermissionStates): Promise<void> => {
+    setPermFeedback(null);
+    setRequestingKey(key);
+
+    try {
+      if (key === "camera") {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setPermissions((p) => ({ ...p, camera: "unsupported" }));
+          return;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        stream.getTracks().forEach((track) => track.stop());
+        setPermissions((p) => ({ ...p, camera: "granted" }));
+        setPermFeedback("Camera access granted for civic evidence photos.");
+      } else if (key === "microphone") {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setPermissions((p) => ({ ...p, microphone: "unsupported" }));
+          return;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((track) => track.stop());
+        setPermissions((p) => ({ ...p, microphone: "granted" }));
+        setPermFeedback("Microphone access granted for voice reporting.");
+      } else if (key === "location") {
+        if (!("geolocation" in navigator)) {
+          setPermissions((p) => ({ ...p, location: "unsupported" }));
+          return;
+        }
+        await new Promise<void>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            () => resolve(),
+            (err) => reject(err),
+            { enableHighAccuracy: true, timeout: 8000 },
+          );
+        });
+        setPermissions((p) => ({ ...p, location: "granted" }));
+        setPermFeedback("Location access granted for complaint GPS pinning.");
+      } else if (key === "notifications") {
+        if (typeof window === "undefined" || !("Notification" in window)) {
+          setPermissions((p) => ({ ...p, notifications: "unsupported" }));
+          return;
+        }
+        const result = await Notification.requestPermission();
+        const mapped: PermissionStatusState = result === "default" ? "prompt" : result;
+        setPermissions((p) => ({ ...p, notifications: mapped }));
+        setPermFeedback(
+          mapped === "granted"
+            ? "Browser notifications enabled for complaint updates."
+            : "Notification permission was not granted.",
+        );
+      } else if (key === "clipboard") {
+        if (!navigator.clipboard?.writeText) {
+          setPermissions((p) => ({ ...p, clipboard: "unsupported" }));
+          return;
+        }
+        await navigator.clipboard.writeText("NEXTCIV");
+        setPermissions((p) => ({ ...p, clipboard: "granted" }));
+        setPermFeedback("Clipboard access verified for Ticket ID copy.");
+      }
+    } catch {
+      setPermissions((p) => ({ ...p, [key]: "denied" }));
+      setPermFeedback(
+        "Permission was blocked or dismissed. You can allow it anytime from your browser's address bar lock/site settings icon.",
+      );
+    } finally {
+      setRequestingKey(null);
+    }
+  };
+
+  const handleExportData = async (): Promise<void> => {
+    const dbComplaints = await fetchComplaintsFromApi();
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      account: user ? { name: user.displayName, email: user.email } : null,
+      preferences: prefs,
+      submittedComplaints: dbComplaints,
+      notifications: loadNotifications(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `nextciv-citizen-data-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast("Exported your NEXTCIV data");
+  };
+
+  const handleClearNotifications = (): void => {
+    clearAllNotifications();
+    refreshStorageCounts();
+    showToast("All notifications cleared");
+  };
+
+  const handleResetLocalData = (): void => {
+    try {
+      window.localStorage.removeItem("nextciv-submitted-complaints-v1");
+      window.localStorage.removeItem("nextciv-deleted-sample-ids-v1");
+      window.localStorage.removeItem("nextciv-notifications-v1");
+      window.localStorage.removeItem("nextciv-notifications-v2");
+      window.localStorage.removeItem(PREFS_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setPrefs(DEFAULT_PREFS);
+    refreshStorageCounts();
+    setResetDialogOpen(false);
+    showToast("Local complaints, notifications & preferences reset");
+    window.dispatchEvent(new Event("nextciv-complaints-updated"));
+    window.dispatchEvent(new Event("nextciv-notifications-updated"));
+  };
+
+  const grantedCount = Object.values(permissions).filter((s) => s === "granted").length;
+
+  const navTabs: Array<{
+    key: SettingsSection;
+    label: string;
+    subtitle: string;
+    Icon: typeof Shield;
+  }> = [
+    {
+      key: "permissions",
+      label: "Device Permissions",
+      subtitle: `${grantedCount}/5 enabled`,
+      Icon: Shield,
+    },
+    {
+      key: "appearance",
+      label: "Appearance & Language",
+      subtitle: `${resolvedTheme === "dark" ? "Dark" : "Light"} · ${locale.toUpperCase()}`,
+      Icon: Palette,
+    },
+    {
+      key: "preferences",
+      label: "Alerts & Defaults",
+      subtitle: "Notifications & ward",
+      Icon: SlidersHorizontal,
+    },
+    {
+      key: "account",
+      label: "Account & Data",
+      subtitle: user ? "Signed in" : "Guest session",
+      Icon: Database,
+    },
+  ];
+
+  const permissionItems: Array<{
+    key: keyof PermissionStates;
+    title: string;
+    description: string;
+    usedIn: string;
+    Icon: typeof Camera;
+  }> = [
+    {
+      key: "camera",
+      title: "Camera Access",
+      description: "Capture live photos of potholes, broken streetlights, or civic issues directly while filing a complaint.",
+      usedIn: "Submit Complaint",
+      Icon: Camera,
+    },
+    {
+      key: "location",
+      title: "Location (GPS)",
+      description: "Automatically detect your coordinates and pin the exact spot on the ward map.",
+      usedIn: "Submit Complaint · Map",
+      Icon: MapPin,
+    },
+    {
+      key: "notifications",
+      title: "Browser Notifications",
+      description: "Receive instant alerts when your complaint is registered, assigned, or resolved.",
+      usedIn: "Notifications · Track",
+      Icon: BellRing,
+    },
+    {
+      key: "microphone",
+      title: "Microphone Access",
+      description: "Enable voice-assisted complaint description input in English, Hindi, or Marathi.",
+      usedIn: "Voice Input (Ready)",
+      Icon: Mic,
+    },
+    {
+      key: "clipboard",
+      title: "Clipboard Copy",
+      description: "One-click copy for generated Complaint Ticket IDs and shareable tracking links.",
+      usedIn: "Submit · Track Complaint",
+      Icon: ClipboardCheck,
+    },
+  ];
+
   const themeOptions: Array<{
     value: ThemePreference;
     label: string;
@@ -44,99 +482,474 @@ export default function SettingsClient() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Appearance */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-        <div className="border-b border-border-subtle pb-4">
-          <h3 className="text-base font-semibold text-fg">{t("settings.appearanceTitle")}</h3>
-          <p className="mt-0.5 text-xs text-fg-muted">
-            {t("settings.appearanceDesc", {
-              theme: resolvedTheme === "dark" ? t("common.themeDark") : t("common.themeLight"),
+    <div className="space-y-5">
+      {/* Live feedback toast */}
+      {savedToast && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-accent-ring bg-accent-soft px-4 py-2.5 text-xs font-medium text-accent-text"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {savedToast}
+        </div>
+      )}
+
+      {/* Responsive layout: horizontal tabs on mobile/tablet, sticky rail on desktop */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <aside className="lg:col-span-4 xl:col-span-3">
+          <nav
+            aria-label="Settings sections"
+            className="flex gap-2 overflow-x-auto pb-1 lg:sticky lg:top-24 lg:flex-col lg:overflow-visible lg:rounded-2xl lg:border lg:border-border-subtle lg:bg-surface lg:p-2.5 lg:shadow-card"
+          >
+            {navTabs.map(({ key, label, subtitle, Icon }) => {
+              const active = activeTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveTab(key)}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex shrink-0 items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors lg:w-full lg:border-transparent",
+                    active
+                      ? "border-brand-600 bg-accent-soft text-accent-text lg:border-transparent"
+                      : "border-border-subtle bg-surface text-fg-secondary hover:bg-surface-elevated hover:text-fg lg:bg-transparent",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
+                      active
+                        ? "bg-brand-600 text-white"
+                        : "bg-surface-elevated text-fg-muted",
+                    )}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold">{label}</span>
+                    <span className="hidden truncate text-[11px] text-fg-muted lg:block">
+                      {subtitle}
+                    </span>
+                  </span>
+                </button>
+              );
             })}
-            {preference === "system" ? ` ${t("settings.appearanceSystemNote")}` : ""}
-          </p>
-        </div>
+          </nav>
+        </aside>
 
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {themeOptions.map(({ value, label, description, Icon }) => {
-            const active = preference === value;
-            return (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setPreference(value)}
-                aria-pressed={active}
-                className={cn(
-                  "flex flex-col items-start rounded-xl border p-4 text-left transition-colors",
-                  active
-                    ? "border-brand-600 bg-accent-soft ring-1 ring-brand-500/30"
-                    : "border-border-subtle bg-surface-elevated/50 hover:border-border-strong hover:bg-surface-elevated",
-                )}
-              >
-                <span
-                  className={cn(
-                    "flex h-9 w-9 items-center justify-center rounded-lg",
-                    active
-                      ? "bg-brand-600 text-white"
-                      : "bg-surface text-fg-secondary ring-1 ring-border-subtle",
-                  )}
+        <div className="min-w-0 space-y-6 lg:col-span-8 xl:col-span-9">
+          {/* SECTION 1: DEVICE PERMISSIONS */}
+          {activeTab === "permissions" && (
+            <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
+                <div>
+                  <h3 className="text-base font-semibold text-fg">Device & Browser Permissions</h3>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    Manage camera, GPS location, notifications, microphone, and clipboard access for NEXTCIV.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void refreshPermissions();
+                    showToast("Permission statuses refreshed");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg"
                 >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <span className="mt-3 text-sm font-semibold text-fg">{label}</span>
-                <span className="mt-1 text-xs leading-relaxed text-fg-muted">{description}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Refresh Status
+                </button>
+              </div>
 
-      {/* Language */}
-      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
-        <div className="border-b border-border-subtle pb-4">
-          <div className="flex items-center gap-2">
-            <Globe2 className="h-4 w-4 text-info-text" aria-hidden="true" />
-            <h3 className="text-base font-semibold text-fg">{t("settings.languageTitle")}</h3>
-          </div>
-          <p className="mt-0.5 text-xs text-fg-muted">{t("settings.languageDesc")}</p>
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {LOCALE_OPTIONS.map(({ code, nativeLabel }) => {
-            const active = locale === code;
-            return (
-              <button
-                key={code}
-                type="button"
-                onClick={() => setLocale(code)}
-                aria-pressed={active}
-                lang={code}
-                className={cn(
-                  "flex flex-col items-start rounded-xl border p-4 text-left transition-colors",
-                  active
-                    ? "border-brand-600 bg-accent-soft ring-1 ring-brand-500/30"
-                    : "border-border-subtle bg-surface-elevated/50 hover:border-border-strong hover:bg-surface-elevated",
-                )}
-              >
-                <span
-                  className={cn(
-                    "inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold uppercase",
-                    active
-                      ? "bg-brand-600 text-white"
-                      : "bg-surface text-fg-secondary ring-1 ring-border-subtle",
-                  )}
+              {permFeedback && (
+                <div
+                  role="status"
+                  className="mt-4 rounded-xl border border-info-ring bg-info-soft px-3.5 py-2.5 text-xs leading-relaxed text-info-text"
                 >
-                  {code}
-                </span>
-                <span className="mt-3 text-base font-semibold text-fg">{nativeLabel}</span>
-                <span className="mt-1 text-xs leading-relaxed text-fg-muted">
-                  {localeDesc(code)}
-                </span>
-              </button>
-            );
-          })}
+                  {permFeedback}
+                </div>
+              )}
+
+              <ul className="mt-4 divide-y divide-border-subtle">
+                {permissionItems.map(({ key, title, description, usedIn, Icon }) => {
+                  const state = permissions[key];
+                  const isBusy = requestingKey === key;
+                  return (
+                    <li
+                      key={key}
+                      className="flex flex-col gap-3 py-4 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex min-w-0 items-start gap-3.5">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-elevated text-info-text ring-1 ring-border-subtle">
+                          <Icon className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-semibold text-fg">{title}</p>
+                            <StatusPill state={state} />
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-fg-secondary">
+                            {description}
+                          </p>
+                          <p className="mt-1 text-[11px] font-medium text-fg-muted">
+                            Used in: {usedIn}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 sm:pl-2">
+                        <Button
+                          type="button"
+                          variant={state === "granted" ? "secondary" : "primary"}
+                          size="sm"
+                          disabled={isBusy || state === "unsupported"}
+                          onClick={() => void requestPermission(key)}
+                          className="w-full sm:w-auto"
+                        >
+                          {isBusy
+                            ? "Requesting..."
+                            : state === "granted"
+                              ? "Re-check"
+                              : state === "denied"
+                                ? "Try Again"
+                                : "Allow Access"}
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {/* SECTION 2: APPEARANCE & LANGUAGE */}
+          {activeTab === "appearance" && (
+            <>
+              <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+                <div className="border-b border-border-subtle pb-4">
+                  <h3 className="text-base font-semibold text-fg">
+                    {t("settings.appearanceTitle")}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    {t("settings.appearanceDesc", {
+                      theme:
+                        resolvedTheme === "dark" ? t("common.themeDark") : t("common.themeLight"),
+                    })}
+                    {preference === "system" ? ` ${t("settings.appearanceSystemNote")}` : ""}
+                  </p>
+                </div>
+
+                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {themeOptions.map(({ value, label, description, Icon }) => {
+                    const active = preference === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => {
+                          setPreference(value);
+                          showToast(`Theme switched to ${label}`);
+                        }}
+                        aria-pressed={active}
+                        className={cn(
+                          "flex flex-col items-start rounded-xl border p-4 text-left transition-colors",
+                          active
+                            ? "border-brand-600 bg-accent-soft ring-1 ring-brand-500/30"
+                            : "border-border-subtle bg-surface-elevated/50 hover:border-border-strong hover:bg-surface-elevated",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "flex h-9 w-9 items-center justify-center rounded-lg",
+                            active
+                              ? "bg-brand-600 text-white"
+                              : "bg-surface text-fg-secondary ring-1 ring-border-subtle",
+                          )}
+                        >
+                          <Icon className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <span className="mt-3 text-sm font-semibold text-fg">{label}</span>
+                        <span className="mt-1 text-xs leading-relaxed text-fg-muted">
+                          {description}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+                <div className="border-b border-border-subtle pb-4">
+                  <div className="flex items-center gap-2">
+                    <Globe2 className="h-4 w-4 text-info-text" aria-hidden="true" />
+                    <h3 className="text-base font-semibold text-fg">
+                      {t("settings.languageTitle")}
+                    </h3>
+                  </div>
+                  <p className="mt-0.5 text-xs text-fg-muted">{t("settings.languageDesc")}</p>
+                </div>
+
+                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {LOCALE_OPTIONS.map(({ code, nativeLabel }) => {
+                    const active = locale === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => {
+                          setLocale(code);
+                          showToast(`Language updated to ${nativeLabel}`);
+                        }}
+                        aria-pressed={active}
+                        lang={code}
+                        className={cn(
+                          "flex flex-col items-start rounded-xl border p-4 text-left transition-colors",
+                          active
+                            ? "border-brand-600 bg-accent-soft ring-1 ring-brand-500/30"
+                            : "border-border-subtle bg-surface-elevated/50 hover:border-border-strong hover:bg-surface-elevated",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold uppercase",
+                            active
+                              ? "bg-brand-600 text-white"
+                              : "bg-surface text-fg-secondary ring-1 ring-border-subtle",
+                          )}
+                        >
+                          {code}
+                        </span>
+                        <span className="mt-3 text-base font-semibold text-fg">{nativeLabel}</span>
+                        <span className="mt-1 text-xs leading-relaxed text-fg-muted">
+                          {localeDesc(code)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            </>
+          )}
+
+          {/* SECTION 3: ALERTS & GRIEVANCE DEFAULTS */}
+          {activeTab === "preferences" && (
+            <>
+              <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+                <div className="flex items-center gap-2 border-b border-border-subtle pb-4">
+                  <Bell className="h-4 w-4 text-info-text" aria-hidden="true" />
+                  <div>
+                    <h3 className="text-base font-semibold text-fg">Notification Preferences</h3>
+                    <p className="mt-0.5 text-xs text-fg-muted">
+                      Choose which grievance updates appear in your Notifications center.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 divide-y divide-border-subtle">
+                  <ToggleSwitch
+                    checked={prefs.statusAlerts}
+                    onChange={(v) => updatePref("statusAlerts", v)}
+                    label="Complaint Status Updates"
+                    description="Notify me when a complaint is registered, assigned, or resolved."
+                  />
+                  <ToggleSwitch
+                    checked={prefs.incidentAlerts}
+                    onChange={(v) => updatePref("incidentAlerts", v)}
+                    label="Community Incident Alerts"
+                    description="Alert me when similar complaints in my ward are grouped into an incident."
+                  />
+                  <ToggleSwitch
+                    checked={prefs.verificationReminders}
+                    onChange={(v) => updatePref("verificationReminders", v)}
+                    label="Resolution Verification Reminders"
+                    description="Remind me to confirm whether field work actually fixed the issue."
+                  />
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+                <div className="border-b border-border-subtle pb-4">
+                  <h3 className="text-base font-semibold text-fg">Grievance & Privacy Defaults</h3>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    Speed up complaint filing and control what appears publicly.
+                  </p>
+                </div>
+
+                <div className="mt-4 divide-y divide-border-subtle">
+                  <ToggleSwitch
+                    checked={prefs.autoAttachWard}
+                    onChange={(v) => updatePref("autoAttachWard", v)}
+                    label="Remember Default Ward"
+                    description="Keep your primary ward selected for faster complaint submission."
+                  />
+
+                  <div className="py-3.5">
+                    <label htmlFor="default-ward-select" className="block text-sm font-medium text-fg">
+                      Default Ward
+                    </label>
+                    <p className="mt-0.5 text-xs text-fg-muted">
+                      Used as your home ward for community alerts and quick reporting.
+                    </p>
+                    <select
+                      id="default-ward-select"
+                      value={prefs.defaultWard}
+                      onChange={(e) => updatePref("defaultWard", e.target.value)}
+                      className="mt-2.5 h-10 w-full max-w-sm rounded-xl border border-border-subtle bg-surface-elevated px-3 text-sm text-fg focus:border-brand-500 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                    >
+                      {WARD_OPTIONS.map((ward) => (
+                        <option key={ward} value={ward}>
+                          {ward}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <ToggleSwitch
+                    checked={prefs.hideNameOnPublicMap}
+                    onChange={(v) => updatePref("hideNameOnPublicMap", v)}
+                    label="Hide My Name on Public Summaries"
+                    description="Show only your Complaint Ticket ID on shared ward hotspot views."
+                  />
+                </div>
+              </section>
+            </>
+          )}
+
+          {/* SECTION 4: ACCOUNT & LOCAL DATA */}
+          {activeTab === "account" && (
+            <>
+              <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+                <div className="border-b border-border-subtle pb-4">
+                  <h3 className="text-base font-semibold text-fg">Account & Session</h3>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    Connected via Firebase Authentication.
+                  </p>
+                </div>
+
+                <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-3.5">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border-subtle bg-surface-elevated text-fg-secondary">
+                      {user?.photoURL ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={user.photoURL}
+                          alt={user.displayName ?? "User"}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : user ? (
+                        <span className="flex h-full w-full items-center justify-center bg-brand-600 text-sm font-bold text-white">
+                          {(user.displayName || user.email || "U").charAt(0).toUpperCase()}
+                        </span>
+                      ) : (
+                        <UserRound className="h-5 w-5" aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-fg">
+                        {user ? user.displayName || "Signed-in Citizen" : "Not signed in"}
+                      </p>
+                      <p className="truncate text-xs text-fg-muted">
+                        {user?.email ?? "Sign in with Google or Email to link your complaints."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <Link
+                      href="/login"
+                      className="inline-flex h-9 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated px-3.5 text-xs font-semibold text-fg transition-colors hover:border-border-strong"
+                    >
+                      {user ? "Manage Account" : "Sign In / Sign Up"}
+                    </Link>
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={() => void logout()}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-danger-ring bg-danger-soft px-3.5 text-xs font-semibold text-danger-text transition-colors hover:opacity-90"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                        Logout
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+                <div className="border-b border-border-subtle pb-4">
+                  <h3 className="text-base font-semibold text-fg">Local Data & Storage</h3>
+                  <p className="mt-0.5 text-xs text-fg-muted">
+                    Export or clear complaints, notifications, and settings saved on this device.
+                  </p>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-border-subtle bg-surface-elevated/60 p-3.5">
+                    <p className="text-xs text-fg-muted">Submitted Complaints</p>
+                    <p className="mt-1 text-2xl font-bold text-fg">{storedStats.complaints}</p>
+                  </div>
+                  <div className="rounded-xl border border-border-subtle bg-surface-elevated/60 p-3.5">
+                    <p className="text-xs text-fg-muted">Saved Notifications</p>
+                    <p className="mt-1 text-2xl font-bold text-fg">{storedStats.notifications}</p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-2.5">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleExportData()}
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    Export My Data (JSON)
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleClearNotifications}
+                  >
+                    <Bell className="h-4 w-4" aria-hidden="true" />
+                    Clear Notifications
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setResetDialogOpen(true)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-danger-ring bg-danger-soft px-3 text-xs font-semibold text-danger-text transition-colors hover:opacity-90"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reset Local Data
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
         </div>
-      </section>
+      </div>
+
+      <Dialog
+        open={resetDialogOpen}
+        onClose={() => setResetDialogOpen(false)}
+        title="Reset Local Data?"
+        description="This will remove locally saved complaints, notifications, and custom preferences on this browser."
+      >
+        <div className="flex flex-wrap justify-end gap-2.5">
+          <Button type="button" variant="secondary" onClick={() => setResetDialogOpen(false)}>
+            Cancel
+          </Button>
+          <button
+            type="button"
+            onClick={handleResetLocalData}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-danger-solid px-4 text-sm font-semibold text-white transition-colors hover:opacity-90"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            Reset Everything
+          </button>
+        </div>
+      </Dialog>
     </div>
   );
 }

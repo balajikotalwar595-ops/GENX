@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import ResolutionHistoryTable from "@/components/officer/ResolutionHistoryTable";
-import { officerResolutionHistory } from "@/data/officer";
+import {
+  buildResolutionHistory,
+  getOfficerGrievancesFromDb,
+} from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Resolution History (Officer Prototype)",
+  title: "Resolution History",
 };
 
-export default function OfficerHistoryPage() {
+export default async function OfficerHistoryPage() {
+  const { grievances } = await getOfficerGrievancesFromDb();
+  const resolutionHistory = buildResolutionHistory(grievances);
+
   return (
     <OfficerShell pageTitleKey="pages.officerHistory">
       <div className="space-y-6">
@@ -19,9 +26,7 @@ export default function OfficerHistoryPage() {
           descriptionKey="officerOps.historyDesc"
         />
 
-        <MockDataBanner compact messageKey="common.bannerClientFilter" />
-
-        <ResolutionHistoryTable items={officerResolutionHistory} />
+        <ResolutionHistoryTable items={resolutionHistory} />
       </div>
     </OfficerShell>
   );

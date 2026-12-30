@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import DepartmentPerformanceView from "@/components/officer/DepartmentPerformanceView";
-import { officerGrievances } from "@/data/officer";
+import {
+  buildSlaRecords,
+  getOfficerGrievancesFromDb,
+} from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Department Performance (Officer Prototype)",
+  title: "Department Performance",
 };
 
-export default function OfficerDepartmentsPage() {
+export default async function OfficerDepartmentsPage() {
+  const { grievances, rawRows } = await getOfficerGrievancesFromDb();
+  const slaRecords = buildSlaRecords(rawRows);
+
   return (
     <OfficerShell pageTitleKey="pages.officerDepartments">
       <div className="space-y-6">
@@ -19,9 +26,7 @@ export default function OfficerDepartmentsPage() {
           descriptionKey="officerOps.departmentsDesc"
         />
 
-        <MockDataBanner messageKey="officerOps.departmentsBanner" />
-
-        <DepartmentPerformanceView grievances={officerGrievances} />
+        <DepartmentPerformanceView grievances={grievances} slaRecords={slaRecords} />
       </div>
     </OfficerShell>
   );

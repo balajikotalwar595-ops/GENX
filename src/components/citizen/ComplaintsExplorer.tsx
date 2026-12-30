@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Calendar, Eye, FilterX, Layers, Plus, Trash2 } from "lucide-react";
+import { Calendar, Eye, FilterX, Layers, Plus, Ticket, Trash2 } from "lucide-react";
 import StatusBadge from "@/components/dashboard/StatusBadge";
+import TicketDetailsModal from "@/components/citizen/TicketDetailsModal";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
@@ -11,10 +12,13 @@ import EmptyState from "@/components/ui/EmptyState";
 import { SearchInput, SelectFilter } from "@/components/ui/SearchAndFilters";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
 import {
-  deleteSubmittedComplaint,
+  COMPLAINTS_UPDATED_EVENT,
+  deleteComplaintViaApi,
+  fetchComplaintsFromApi,
+  getTicketCode,
   hideSampleComplaint,
   loadDeletedSampleIds,
-  loadSubmittedComplaints,
+  mergeDbAndSampleComplaints,
 } from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
@@ -32,14 +36,29 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
   const [submittedComplaints, setSubmittedComplaints] = useState<ComplaintDetail[]>([]);
   const [deletedSampleIds, setDeletedSampleIds] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<ComplaintDetail | null>(null);
+  const [deleting, setDeleting] = useState<boolean>(false);
+  const [selectedTicket, setSelectedTicket] = useState<ComplaintDetail | null>(null);
   const [query, setQuery] = useState<string>(initialQuery);
   const [status, setStatus] = useState<string>("all");
   const [category, setCategory] = useState<string>("all");
   const [sort, setSort] = useState<string>("newest");
 
   useEffect(() => {
-    setSubmittedComplaints(loadSubmittedComplaints());
-    setDeletedSampleIds(loadDeletedSampleIds());
+    let active = true;
+    const sync = async (): Promise<void> => {
+      const dbRows = await fetchComplaintsFromApi();
+      if (!active) return;
+      setSubmittedComplaints(dbRows);
+      setDeletedSampleIds(loadDeletedSampleIds());
+    };
+    void sync();
+    window.addEventListener(COMPLAINTS_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      active = false;
+      window.removeEventListener(COMPLAINTS_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
   }, []);
 
   const submittedIdSet = useMemo(
@@ -47,34 +66,27 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
     [submittedComplaints],
   );
 
-  const visibleComplaints = useMemo(() => {
-    const deletedSet = new Set(deletedSampleIds);
-    const seen = new Set<string>();
-    const merged: ComplaintDetail[] = [];
+  const visibleComplaints = useMemo(
+    () => mergeDbAndSampleComplaints(submittedComplaints, complaints, deletedSampleIds),
+    [submittedComplaints, complaints, deletedSampleIds],
+  );
 
-    for (const item of submittedComplaints) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    for (const item of complaints) {
-      if (!deletedSet.has(item.id) && !seen.has(item.id)) {
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [submittedComplaints, complaints, deletedSampleIds]);
-
-  const handleConfirmDelete = (): void => {
+  const handleConfirmDelete = async (): Promise<void> => {
     if (!pendingDelete) return;
-    if (submittedIdSet.has(pendingDelete.id)) {
-      setSubmittedComplaints(deleteSubmittedComplaint(pendingDelete.id));
-    } else {
-      setDeletedSampleIds(hideSampleComplaint(pendingDelete.id));
+    setDeleting(true);
+    try {
+      if (submittedIdSet.has(pendingDelete.id)) {
+        const ok = await deleteComplaintViaApi(pendingDelete.id, pendingDelete.title);
+        if (ok) {
+          setSubmittedComplaints((prev) => prev.filter((item) => item.id !== pendingDelete.id));
+        }
+      } else {
+        setDeletedSampleIds(hideSampleComplaint(pendingDelete.id));
+      }
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
     }
-    setPendingDelete(null);
   };
 
   const statusOptions = [
@@ -103,7 +115,7 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
       if (category !== "all" && item.category !== category) return false;
       if (q) {
         const haystack =
-          `${item.id} ${item.title} ${item.category} ${item.ward} ${item.incidentRef ?? ""}`.toLowerCase();
+          `${item.id} ${getTicketCode(item)} ${item.title} ${item.category} ${item.ward} ${item.incidentRef ?? ""}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -220,6 +232,9 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
                   <th scope="col" className="px-5 py-3">
                     {t("dashboard.colStatus")}
                   </th>
+                  <th scope="col" className="px-5 py-3">
+                    Ticket ID
+                  </th>
                   <th scope="col" className="px-5 py-3 text-right">
                     <span className="sr-only">{t("dashboard.colActions")}</span>
                   </th>
@@ -263,6 +278,17 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
                     <td className="whitespace-nowrap px-5 py-4">
                       <StatusBadge status={item.status} />
                     </td>
+                    <td className="whitespace-nowrap px-5 py-4">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTicket(item)}
+                        title="View full complaint data for this Ticket ID"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-accent-ring bg-accent-soft px-2.5 py-1 font-mono text-xs font-semibold text-accent-text transition-colors hover:opacity-90"
+                      >
+                        <Ticket className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {getTicketCode(item)}
+                      </button>
+                    </td>
                     <td className="whitespace-nowrap px-5 py-4 text-right">
                       <div className="inline-flex items-center justify-end gap-2">
                         <Button
@@ -305,7 +331,17 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
                     </span>
                     <PriorityBadge priority={item.priority} />
                   </div>
-                  <StatusBadge status={item.status} />
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <StatusBadge status={item.status} />
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTicket(item)}
+                      className="inline-flex items-center gap-1 rounded-md border border-accent-ring bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-text"
+                    >
+                      <Ticket className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      {getTicketCode(item)}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -360,6 +396,11 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
         </section>
       )}
 
+      <TicketDetailsModal
+        complaint={selectedTicket}
+        onClose={() => setSelectedTicket(null)}
+      />
+
       <Dialog
         open={pendingDelete !== null}
         onClose={() => setPendingDelete(null)}
@@ -378,11 +419,12 @@ export default function ComplaintsExplorer({ complaints }: ComplaintsExplorerPro
               </Button>
               <button
                 type="button"
-                onClick={handleConfirmDelete}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-danger-solid px-4 text-sm font-semibold text-white transition-colors hover:opacity-90"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-danger-solid px-4 text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:opacity-60"
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
-                Delete
+                {deleting ? "Deleting..." : "Delete"}
               </button>
             </div>
           </div>

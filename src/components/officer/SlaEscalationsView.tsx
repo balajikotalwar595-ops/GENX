@@ -8,7 +8,7 @@ import PriorityBadge from "@/components/ui/PriorityBadge";
 import EmptyState from "@/components/ui/EmptyState";
 import Button from "@/components/ui/Button";
 import { SelectFilter } from "@/components/ui/SearchAndFilters";
-import { OFFICER_DEPARTMENTS } from "@/data/officer";
+import { REAL_DEPARTMENTS } from "@/lib/departments";
 import { cn, formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { SlaRecordItem } from "@/types/officer";
@@ -62,7 +62,9 @@ export default function SlaEscalationsView({ records }: SlaEscalationsViewProps)
 
   const deptOptions = [
     { value: "all", label: t("officer.allDepartments") },
-    ...OFFICER_DEPARTMENTS.map((d) => ({ value: d, label: d })),
+    ...Array.from(new Set([...REAL_DEPARTMENTS, ...records.map((r) => r.department)])).map(
+      (d) => ({ value: d, label: d }),
+    ),
   ];
 
   const hasFilters = riskState !== "all" || priority !== "all" || department !== "all";

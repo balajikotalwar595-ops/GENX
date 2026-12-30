@@ -6,24 +6,34 @@ import { useRouter } from "next/navigation";
 import { Bell, ChevronRight, Globe2, Layers, Menu, Search, UserRound, X } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import ThemeToggle from "@/components/theme/ThemeToggle";
-import { officerGrievances, officerIncidents } from "@/data/officer";
 import { LOCALE_OPTIONS, type Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/provider";
 import { cn, formatDate } from "@/lib/format";
-import type { OfficerAlertItem } from "@/types/officer";
+import { markOfficerNotificationsRead } from "@/lib/officerNotificationStore";
+import type {
+  OfficerAlertItem,
+  OfficerGrievanceItem,
+  OfficerIncidentItem,
+  OfficerNotificationItem,
+} from "@/types/officer";
 
 interface OfficerTopbarProps {
   pageTitle: string;
   breadcrumbCurrent: string;
   alerts: OfficerAlertItem[];
+  notifications?: OfficerNotificationItem[];
+  unreadCount?: number;
+  grievances?: OfficerGrievanceItem[];
+  incidents?: OfficerIncidentItem[];
   onMenuClick: () => void;
 }
 
-const ALERT_BADGE_STYLE: Record<OfficerAlertItem["kind"], string> = {
+const ALERT_BADGE_STYLE: Record<string, string> = {
   critical: "bg-danger-solid",
   disputed: "bg-danger-solid",
   overdue: "bg-warning-solid",
   review: "bg-info-solid",
+  update: "bg-brand-500",
 };
 
 /**
@@ -34,6 +44,10 @@ export default function OfficerTopbar({
   pageTitle,
   breadcrumbCurrent,
   alerts,
+  notifications,
+  unreadCount,
+  grievances = [],
+  incidents = [],
   onMenuClick,
 }: OfficerTopbarProps) {
   const router = useRouter();
@@ -51,22 +65,22 @@ export default function OfficerTopbar({
 
   const searchResults = useMemo(() => {
     if (!trimmed) return { grievances: [], incidents: [] };
-    const grievances = officerGrievances
+    const matchedGrievances = grievances
       .filter((g) =>
         `${g.id} ${g.title} ${g.ward} ${g.category} ${g.department}`
           .toLowerCase()
           .includes(trimmed),
       )
       .slice(0, 5);
-    const incidents = officerIncidents
+    const matchedIncidents = incidents
       .filter((inc) =>
         `${inc.id} ${inc.title} ${inc.ward} ${inc.suggestedDepartment} ${inc.relatedGrievanceIds.join(" ")}`
           .toLowerCase()
           .includes(trimmed),
       )
       .slice(0, 3);
-    return { grievances, incidents };
-  }, [trimmed]);
+    return { grievances: matchedGrievances, incidents: matchedIncidents };
+  }, [trimmed, grievances, incidents]);
 
   const hasResults =
     searchResults.grievances.length > 0 || searchResults.incidents.length > 0;
@@ -269,61 +283,94 @@ export default function OfficerTopbar({
           </select>
         </div>
 
-        {/* Operational alerts */}
+        {/* Operational alerts / notifications */}
         <div className="relative shrink-0" ref={alertRef}>
-          <button
-            type="button"
-            onClick={() => setAlertsOpen((v) => !v)}
-            aria-expanded={alertsOpen}
-            aria-haspopup="menu"
-            aria-label={t("officerOps.alertsButtonAria", { count: alerts.length })}
-            className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-border-subtle bg-surface text-fg-secondary transition-colors hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
-          >
-            <Bell className="h-4 w-4" aria-hidden="true" />
-            {alerts.length > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-solid px-1 text-[10px] font-semibold text-white ring-2 ring-surface">
-                {alerts.length}
-              </span>
-            )}
-          </button>
+          {(() => {
+            const displayItems =
+              notifications !== undefined
+                ? notifications.slice(0, 6)
+                : alerts.slice(0, 6);
+            const badgeCount =
+              unreadCount !== undefined ? unreadCount : displayItems.length;
 
-          {alertsOpen && (
-            <div
-              role="menu"
-              className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-elevated"
-            >
-              <div className="border-b border-border-subtle px-4 py-3">
-                <p className="text-sm font-semibold text-fg">{t("officerOps.alertsTitle")}</p>
-                <p className="text-[11px] text-fg-muted">{t("officerOps.alertsSubtitle")}</p>
-              </div>
-              <ul className="max-h-72 divide-y divide-border-subtle overflow-y-auto">
-                {alerts.map((alert) => (
-                  <li key={alert.id}>
-                    <Link
-                      href={`/officer/grievances/${alert.grievanceId}`}
-                      onClick={() => setAlertsOpen(false)}
-                      className="flex items-start gap-2.5 px-4 py-3 transition-colors hover:bg-surface-elevated"
-                    >
-                      <span
-                        className={cn(
-                          "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                          ALERT_BADGE_STYLE[alert.kind],
-                        )}
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-fg">{alert.title}</p>
-                        <p className="mt-0.5 text-[11px] text-fg-muted">
-                          <span className="font-mono text-info-text">{alert.grievanceId}</span> ·{" "}
-                          {formatDate(alert.date, locale)}
-                        </p>
-                      </div>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setAlertsOpen((v) => !v)}
+                  aria-expanded={alertsOpen}
+                  aria-haspopup="menu"
+                  aria-label={t("officerOps.alertsButtonAria", { count: badgeCount })}
+                  className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-border-subtle bg-surface text-fg-secondary transition-colors hover:border-border-strong hover:bg-surface-elevated hover:text-fg"
+                >
+                  <Bell className="h-4 w-4" aria-hidden="true" />
+                  {badgeCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-solid px-1 text-[10px] font-semibold text-white ring-2 ring-surface">
+                      {badgeCount}
+                    </span>
+                  )}
+                </button>
+
+                {alertsOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-elevated"
+                  >
+                    <div className="border-b border-border-subtle px-4 py-3">
+                      <p className="text-sm font-semibold text-fg">{t("officerOps.alertsTitle")}</p>
+                      <p className="text-[11px] text-fg-muted">{t("officerOps.alertsSubtitle")}</p>
+                    </div>
+                    {displayItems.length === 0 ? (
+                      <p className="px-4 py-6 text-center text-xs text-fg-muted">
+                        {t("officerOps.noAlertsEmpty")}
+                      </p>
+                    ) : (
+                      <ul className="max-h-72 divide-y divide-border-subtle overflow-y-auto">
+                        {displayItems.map((alert) => (
+                          <li key={alert.id}>
+                            <Link
+                              href={`/officer/grievances/${alert.grievanceId}`}
+                              onClick={() => {
+                                markOfficerNotificationsRead([alert.id]);
+                                setAlertsOpen(false);
+                              }}
+                              className="flex items-start gap-2.5 px-4 py-3 transition-colors hover:bg-surface-elevated"
+                            >
+                              <span
+                                className={cn(
+                                  "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                                  ALERT_BADGE_STYLE[alert.kind] ?? "bg-info-solid",
+                                )}
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-fg">{alert.title}</p>
+                                <p className="mt-0.5 text-[11px] text-fg-muted">
+                                  <span className="font-mono text-info-text">
+                                    {alert.grievanceId}
+                                  </span>{" "}
+                                  · {formatDate(alert.date, locale)}
+                                </p>
+                              </div>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="border-t border-border-subtle bg-surface-elevated/50 px-4 py-2.5">
+                      <Link
+                        href="/officer/notifications"
+                        onClick={() => setAlertsOpen(false)}
+                        className="block text-center text-xs font-semibold text-info-text hover:underline"
+                      >
+                        {t("officerOps.viewAllNotifications")} →
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         <ThemeToggle />

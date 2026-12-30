@@ -43,9 +43,11 @@ function ZoomButton({ lat, lng, zoom }: { lat: number; lng: number; zoom: number
 }
 
 function createClusterIcon(count: number, bgHex: string): L.DivIcon {
-  const size = count >= 5 ? 42 : 36;
+  const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(bgHex) ? bgHex : "#2685c7";
+  const size = safeCount >= 5 ? 42 : 36;
   return L.divIcon({
-    html: `<div style="width:${size}px;height:${size}px;background:${bgHex};border:3px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.3);border-radius:9999px;color:#ffffff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;">${count}</div>`,
+    html: `<div style="width:${size}px;height:${size}px;background:${safeHex};border:3px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.3);border-radius:9999px;color:#ffffff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;">${safeCount}</div>`,
     className: "",
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],

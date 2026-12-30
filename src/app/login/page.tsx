@@ -54,7 +54,7 @@ function getFirebaseErrorMessage(error: unknown): string {
       case "auth/too-many-requests":
         return "Too many attempts. Please wait a moment and try again.";
       default:
-        return error.message;
+        return "Authentication failed. Please try again.";
     }
   }
   return "Something went wrong. Please try again.";
@@ -358,6 +358,8 @@ export default function LoginPage() {
                         id="auth-name"
                         type="text"
                         required
+                        maxLength={120}
+                        autoComplete="name"
                         disabled={busy}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
@@ -384,6 +386,8 @@ export default function LoginPage() {
                       id="auth-email"
                       type="email"
                       required
+                      maxLength={254}
+                      autoComplete="email"
                       disabled={busy}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -410,6 +414,8 @@ export default function LoginPage() {
                       type={showPassword ? "text" : "password"}
                       required
                       minLength={6}
+                      maxLength={128}
+                      autoComplete={isSignup ? "new-password" : "current-password"}
                       disabled={busy}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}

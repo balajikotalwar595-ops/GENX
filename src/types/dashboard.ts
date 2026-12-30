@@ -12,6 +12,7 @@ export type ComplaintCategory =
 
 export interface Complaint {
   id: string;
+  ticketCode?: string;
   title: string;
   category: ComplaintCategory;
   submittedOn: string; // ISO date (YYYY-MM-DD)

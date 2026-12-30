@@ -2,16 +2,19 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import { PageLoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import OfficerGrievancesTable from "@/components/officer/OfficerGrievancesTable";
-import { officerGrievances } from "@/data/officer";
+import { getOfficerGrievancesFromDb } from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Assigned Grievances (Prototype)",
+  title: "Assigned Grievances",
 };
 
-export default function OfficerGrievancesPage() {
+export default async function OfficerGrievancesPage() {
+  const { grievances } = await getOfficerGrievancesFromDb();
+
   return (
     <OfficerShell pageTitleKey="pages.officerGrievances">
       <div className="space-y-6">
@@ -21,13 +24,8 @@ export default function OfficerGrievancesPage() {
           descriptionKey="officer.queueDesc"
         />
 
-        <MockDataBanner
-          titleKey="officer.bannerQueueTitle"
-          messageKey="officer.bannerQueue"
-        />
-
         <Suspense fallback={<PageLoadingSkeleton />}>
-          <OfficerGrievancesTable grievances={officerGrievances} />
+          <OfficerGrievancesTable grievances={grievances} />
         </Suspense>
       </div>
     </OfficerShell>

@@ -2,70 +2,65 @@
 
 import { useMemo, useState } from "react";
 import { SelectFilter } from "@/components/ui/SearchAndFilters";
-import { MOCK_REFERENCE_DATE_ISO, OFFICER_DEPARTMENTS, officerSlaRecords } from "@/data/officer";
+import { REAL_DEPARTMENTS } from "@/lib/departments";
 import { useI18n } from "@/i18n/provider";
-import type { OfficerGrievanceItem } from "@/types/officer";
+import type { OfficerGrievanceItem, SlaRecordItem } from "@/types/officer";
 
 interface DepartmentPerformanceViewProps {
   grievances: OfficerGrievanceItem[];
+  slaRecords?: SlaRecordItem[];
 }
-
-const REF_MS = Date.parse(`${MOCK_REFERENCE_DATE_ISO}T23:59:59Z`);
-
-const TREND_LABEL: Record<string, string> = {
-  "Public Works Department (Mock)": "Steady",
-  "Water Supply & Drainage (Mock)": "Monitoring",
-  "Electrical Maintenance (Mock)": "Improving",
-  "Sanitation & Waste Management (Mock)": "Needs attention",
-  "Parks & Horticulture (Mock)": "Steady",
-  "Traffic & Enforcement (Mock)": "Low volume",
-};
 
 export default function DepartmentPerformanceView({
   grievances,
+  slaRecords = [],
 }: DepartmentPerformanceViewProps) {
   const { t } = useI18n();
   const [days, setDays] = useState<string>("all");
 
   const filteredGrievances = useMemo(() => {
     if (days === "all") return grievances;
+    const nowMs = Date.now();
     return grievances.filter((item) => {
-      const age = (REF_MS - Date.parse(`${item.submittedOn}T00:00:00Z`)) / 86400_000;
+      const age = (nowMs - Date.parse(`${item.submittedOn}T00:00:00Z`)) / 86400_000;
       return age <= Number(days);
     });
   }, [grievances, days]);
 
   const rows = useMemo(() => {
-    return OFFICER_DEPARTMENTS.map((department) => {
-      const list = filteredGrievances.filter((g) => g.department === department);
-      const assigned = list.length;
-      const pending = list.filter(
-        (g) => g.workflowStatus === "Submitted" || g.workflowStatus === "Under Review",
-      ).length;
-      const inProgress = list.filter(
-        (g) =>
-          g.workflowStatus === "Assigned" ||
-          g.workflowStatus === "In Progress" ||
-          g.workflowStatus === "Awaiting Verification",
-      ).length;
-      const resolved = list.filter((g) => g.workflowStatus === "Resolved").length;
-      const overdue = list.filter((g) =>
-        officerSlaRecords.some((s) => s.grievanceId === g.id && s.riskState === "Overdue"),
-      ).length;
-      const rate = assigned > 0 ? Math.round((resolved / assigned) * 100) : 0;
+    const deptSet = new Set<string>([...REAL_DEPARTMENTS, ...grievances.map((g) => g.department)]);
+    return Array.from(deptSet)
+      .map((department) => {
+        const list = filteredGrievances.filter((g) => g.department === department);
+        const assigned = list.length;
+        const pending = list.filter(
+          (g) => g.workflowStatus === "Submitted" || g.workflowStatus === "Under Review",
+        ).length;
+        const inProgress = list.filter(
+          (g) =>
+            g.workflowStatus === "Assigned" ||
+            g.workflowStatus === "In Progress" ||
+            g.workflowStatus === "Awaiting Verification",
+        ).length;
+        const resolved = list.filter((g) => g.workflowStatus === "Resolved").length;
+        const overdue = list.filter((g) =>
+          slaRecords.some((s) => s.grievanceId === g.id && s.riskState === "Overdue"),
+        ).length;
+        const rate = assigned > 0 ? Math.round((resolved / assigned) * 100) : 0;
 
-      return {
-        department,
-        assigned,
-        pending,
-        inProgress,
-        resolved,
-        overdue,
-        rate,
-        trend: TREND_LABEL[department] ?? "Illustrative",
-      };
-    }).sort((a, b) => b.assigned - a.assigned);
-  }, [filteredGrievances]);
+        return {
+          department,
+          assigned,
+          pending,
+          inProgress,
+          resolved,
+          overdue,
+          rate,
+          trend: assigned === 0 ? "No cases" : overdue > 0 ? "Needs attention" : "Active",
+        };
+      })
+      .sort((a, b) => b.assigned - a.assigned);
+  }, [filteredGrievances, grievances, slaRecords]);
 
   const maxAssigned = Math.max(1, ...rows.map((r) => r.assigned));
 

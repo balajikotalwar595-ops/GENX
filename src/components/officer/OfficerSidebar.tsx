@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   Activity,
   BarChart3,
+  Bell,
   ClipboardList,
   Clock,
   History,
@@ -31,6 +32,7 @@ const OFFICER_ICONS: Record<string, LucideIcon> = {
   sla: Clock,
   verification: ShieldCheck,
   audit: Activity,
+  notifications: Bell,
   history: History,
   reports: BarChart3,
   settings: Settings,
@@ -45,6 +47,7 @@ const OFFICER_LABEL_KEYS: Record<string, string> = {
   sla: "nav.sla",
   verification: "nav.verification",
   audit: "nav.audit",
+  notifications: "nav.notifications",
   history: "nav.history",
   reports: "nav.reports",
   settings: "nav.settings",
@@ -135,6 +138,16 @@ export default function OfficerSidebar({ items, activeKey, open, onClose }: Offi
                         aria-hidden="true"
                       />
                       <span className="flex-1 truncate">{label}</span>
+                      {item.badge !== undefined && item.badge > 0 && (
+                        <span
+                          className={cn(
+                            "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                            active ? "bg-brand-600 text-white" : "bg-surface-subtle text-fg-secondary",
+                          )}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
                     </Link>
                   </li>
                 );

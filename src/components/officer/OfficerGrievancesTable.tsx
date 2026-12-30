@@ -9,7 +9,7 @@ import Button from "@/components/ui/Button";
 import EmptyState from "@/components/ui/EmptyState";
 import { SelectFilter } from "@/components/ui/SearchAndFilters";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
-import { OFFICER_DEPARTMENTS } from "@/data/officer";
+import { REAL_DEPARTMENTS } from "@/lib/departments";
 import { cn, formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type { OfficerGrievanceItem } from "@/types/officer";
@@ -47,7 +47,9 @@ export default function OfficerGrievancesTable({ grievances }: OfficerGrievances
 
   const departmentOptions = [
     { value: "all", label: t("officer.allDepartments") },
-    ...OFFICER_DEPARTMENTS.map((dept) => ({ value: dept, label: dept })),
+    ...Array.from(new Set([...REAL_DEPARTMENTS, ...grievances.map((g) => g.department)])).map(
+      (dept) => ({ value: dept, label: dept }),
+    ),
   ];
 
   const categoryOptions = [

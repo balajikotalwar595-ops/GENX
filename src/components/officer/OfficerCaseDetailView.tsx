@@ -2,22 +2,23 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
   ClipboardPen,
   Layers,
+  LoaderCircle,
   MapPin,
   Paperclip,
-  RotateCcw,
   ShieldCheck,
   UserCheck,
+  XCircle,
 } from "lucide-react";
 import OfficerWorkflowTimeline from "./OfficerWorkflowTimeline";
 import { translateWorkflowStatus, workflowStatusStyle } from "./officerLabels";
 import PriorityBadge from "@/components/ui/PriorityBadge";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import { FormField, TextArea } from "@/components/ui/FormField";
@@ -31,6 +32,7 @@ interface OfficerCaseDetailViewProps {
 }
 
 export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailViewProps) {
+  const router = useRouter();
   const { t, tCategory, locale } = useI18n();
 
   const [workflowStatus, setWorkflowStatus] = useState<OfficerWorkflowStatus>(
@@ -41,21 +43,50 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
   const [actionLog, setActionLog] = useState<string[]>([]);
   const [pendingTarget, setPendingTarget] = useState<OfficerWorkflowStatus | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [saving, setSaving] = useState<boolean>(false);
 
   const isTerminal = workflowStatus === "Resolved" || workflowStatus === "Rejected";
-  const isVerifiedInMock = grievance.verificationOutcome === "Verified by citizen";
-  const hasChanges =
-    workflowStatus !== grievance.workflowStatus ||
-    notes.length !== grievance.resolutionNotesDraft.length ||
-    actionLog.length > 0;
 
-  const handleAddNote = (event: FormEvent<HTMLFormElement>): void => {
+  const persistUpdate = async (payload: {
+    workflowStatus?: OfficerWorkflowStatus;
+    note?: string;
+  }): Promise<OfficerGrievanceItem | null> => {
+    setSaving(true);
+    setNoteError(null);
+    try {
+      const res = await fetch(`/api/officer/grievances/${encodeURIComponent(grievance.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        grievance?: OfficerGrievanceItem;
+        error?: string;
+      };
+      if (!res.ok || !data.grievance) {
+        setNoteError(data.error || "Failed to save update in PostgreSQL.");
+        return null;
+      }
+      setWorkflowStatus(data.grievance.workflowStatus);
+      setNotes(data.grievance.resolutionNotesDraft);
+      router.refresh();
+      return data.grievance;
+    } catch {
+      setNoteError("Network error while saving update to PostgreSQL.");
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddNote = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     const cleaned = noteDraft.trim();
     if (!cleaned) return;
-    setNotes((prev) => [cleaned, ...prev]);
-    setNoteDraft("");
-    setNoteError(null);
+    const updated = await persistUpdate({ note: cleaned });
+    if (updated) {
+      setNoteDraft("");
+    }
   };
 
   const requestTransition = (target: OfficerWorkflowStatus): void => {
@@ -67,25 +98,18 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
     setPendingTarget(target);
   };
 
-  const confirmTransition = (): void => {
+  const confirmTransition = async (): Promise<void> => {
     if (!pendingTarget) return;
     const fromLabel = translateWorkflowStatus(workflowStatus, t);
     const toLabel = translateWorkflowStatus(pendingTarget, t);
-    setWorkflowStatus(pendingTarget);
-    setActionLog((prev) => [
-      t("officerOps.actionHistoryEntry", { from: fromLabel, to: toLabel }),
-      ...prev,
-    ]);
-    setPendingTarget(null);
-  };
-
-  const resetPreview = (): void => {
-    setWorkflowStatus(grievance.workflowStatus);
-    setNotes(grievance.resolutionNotesDraft);
-    setNoteDraft("");
-    setActionLog([]);
-    setNoteError(null);
-    setPendingTarget(null);
+    const updated = await persistUpdate({ workflowStatus: pendingTarget });
+    if (updated) {
+      setActionLog((prev) => [
+        t("officerOps.actionHistoryEntry", { from: fromLabel, to: toLabel }),
+        ...prev,
+      ]);
+      setPendingTarget(null);
+    }
   };
 
   return (
@@ -95,15 +119,7 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           {t("officer.backToQueue")}
         </Button>
-        {hasChanges && (
-          <Button type="button" variant="ghost" size="sm" onClick={resetPreview}>
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("officerOps.actionResetPreview")}
-          </Button>
-        )}
       </div>
-
-      <MockDataBanner titleKey="officer.bannerCaseTitle" messageKey="officer.bannerCase" />
 
       {/* Section 1: Grievance Information */}
       <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
@@ -240,18 +256,37 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
                       type="button"
                       variant="primary"
                       size="sm"
-                      disabled={!isVerifiedInMock}
+                      disabled={saving}
                       onClick={() => requestTransition("Resolved")}
                     >
                       <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                       {t("officerOps.actionMarkResolved")}
                     </Button>
                   )}
-                </div>
 
-                {workflowStatus === "Awaiting Verification" && !isVerifiedInMock && (
-                  <p className="text-xs text-warning-text">{t("officerOps.actionBlockedNote")}</p>
-                )}
+                  {workflowStatus === "In Progress" && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={saving}
+                      onClick={() => requestTransition("Resolved")}
+                    >
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      {t("officerOps.actionMarkResolved")}
+                    </Button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => requestTransition("Rejected")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-danger-ring bg-danger-soft px-3 text-xs font-semibold text-danger-text transition-colors hover:opacity-90 disabled:opacity-60"
+                  >
+                    <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reject Case
+                  </button>
+                </div>
 
                 {noteError && (
                   <p role="alert" className="text-xs font-medium text-danger-text">
@@ -287,12 +322,12 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
                 <ClipboardPen className="h-4 w-4 text-info-text" aria-hidden="true" />
                 <h3 className="text-base font-semibold text-fg">{t("officer.notesTitle")}</h3>
               </div>
-              <span className="rounded-full border border-warning-ring bg-warning-soft px-2.5 py-0.5 text-[11px] font-medium text-warning-text">
-                {t("officer.notesNotPersisted")}
+              <span className="rounded-full border border-accent-ring bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent-text">
+                Saved to PostgreSQL
               </span>
             </div>
 
-            <form onSubmit={handleAddNote} className="mt-4 space-y-3">
+            <form onSubmit={(e) => void handleAddNote(e)} className="mt-4 space-y-3">
               <FormField
                 id="officer-case-note"
                 label={t("officer.notesInputLabel")}
@@ -303,12 +338,14 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
                   value={noteDraft}
                   onChange={(e) => setNoteDraft(e.target.value)}
                   rows={3}
+                  disabled={saving}
                   placeholder={t("officer.notesPlaceholder")}
                 />
               </FormField>
               <div className="flex justify-end">
-                <Button type="submit" size="sm" disabled={!noteDraft.trim()}>
-                  {t("officer.notesAddBtn")}
+                <Button type="submit" size="sm" disabled={saving || !noteDraft.trim()}>
+                  {saving && <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {saving ? "Saving..." : t("officer.notesAddBtn")}
                 </Button>
               </div>
             </form>
@@ -465,11 +502,24 @@ export default function OfficerCaseDetailView({ grievance }: OfficerCaseDetailVi
             : ""}
         </p>
         <div className="mt-5 flex flex-wrap justify-end gap-2.5">
-          <Button variant="secondary" size="sm" onClick={() => setPendingTarget(null)}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={saving}
+            onClick={() => setPendingTarget(null)}
+          >
             {t("common.cancel")}
           </Button>
-          <Button variant="primary" size="sm" onClick={confirmTransition}>
-            {t("officerOps.actionConfirmBtn")}
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={saving}
+            onClick={() => void confirmTransition()}
+          >
+            {saving && <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+            {saving ? "Saving..." : t("officerOps.actionConfirmBtn")}
           </Button>
         </div>
       </Dialog>

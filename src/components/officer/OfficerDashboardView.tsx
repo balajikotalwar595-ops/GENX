@@ -19,35 +19,43 @@ import {
   translateWorkflowStatus,
   workflowStatusStyle,
 } from "./officerLabels";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import Button from "@/components/ui/Button";
-import {
-  MOCK_REFERENCE_DATE_ISO,
-  officerDepartmentPerformance,
-  officerIncidents,
-  officerSlaRecords,
-} from "@/data/officer";
 import { cn, formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
-import type { OfficerGrievanceItem } from "@/types/officer";
+import type {
+  DepartmentPerformanceRow,
+  OfficerGrievanceItem,
+  OfficerIncidentItem,
+  SlaRecordItem,
+} from "@/types/officer";
 
 interface OfficerDashboardViewProps {
   grievances: OfficerGrievanceItem[];
+  incidents: OfficerIncidentItem[];
+  slaRecords: SlaRecordItem[];
+  departmentPerformance: DepartmentPerformanceRow[];
+  todayIso: string;
 }
 
-export default function OfficerDashboardView({ grievances }: OfficerDashboardViewProps) {
+export default function OfficerDashboardView({
+  grievances,
+  incidents,
+  slaRecords,
+  departmentPerformance,
+  todayIso,
+}: OfficerDashboardViewProps) {
   const { t, tCategory, locale } = useI18n();
 
   const totalGrievances = grievances.length;
-  const activeIncidents = officerIncidents.filter((i) => i.status !== "Closed (Mock)").length;
+  const activeIncidents = incidents.filter((i) => i.status !== "Closed (Mock)").length;
   const pendingReview = grievances.filter(
     (g) => g.workflowStatus === "Submitted" || g.workflowStatus === "Under Review",
   ).length;
-  const slaAtRisk = officerSlaRecords.filter(
+  const slaAtRisk = slaRecords.filter(
     (s) => s.riskState === "Overdue" || s.riskState === "At Risk",
   ).length;
-  const highImpactIncidents = officerIncidents.filter(
+  const highImpactIncidents = incidents.filter(
     (i) => i.priority === "High" || i.priority === "Critical",
   ).length;
 
@@ -55,7 +63,7 @@ export default function OfficerDashboardView({ grievances }: OfficerDashboardVie
     .sort((a, b) => b.updatedOn.localeCompare(a.updatedOn))
     .slice(0, 5);
 
-  const maxDeptAssigned = Math.max(1, ...officerDepartmentPerformance.map((d) => d.assigned));
+  const maxDeptAssigned = Math.max(1, ...departmentPerformance.map((d) => d.assigned));
 
   return (
     <div className="space-y-6">
@@ -76,7 +84,7 @@ export default function OfficerDashboardView({ grievances }: OfficerDashboardVie
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-2 text-xs font-medium text-fg-secondary">
               <Calendar className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
-              {t("officerOps.todayLabel")} {formatDate(MOCK_REFERENCE_DATE_ISO, locale)}
+              {t("officerOps.todayLabel")} {formatDate(todayIso, locale)}
             </span>
             <Button href="/officer/grievances" size="sm">
               {t("officer.openQueueBtn")}
@@ -85,8 +93,6 @@ export default function OfficerDashboardView({ grievances }: OfficerDashboardVie
           </div>
         </div>
       </section>
-
-      <MockDataBanner titleKey="officer.bannerTitle" messageKey="officer.bannerDashboard" />
 
       {/* 5 Requested Overview KPI Cards */}
       <section aria-label={t("officerOps.kpiDisclaimer")}>
@@ -150,38 +156,44 @@ export default function OfficerDashboardView({ grievances }: OfficerDashboardVie
             </Button>
           </div>
 
-          <ul className="divide-y divide-border-subtle">
-            {recentActivity.map((item) => (
-              <li key={item.id}>
-                <Link
-                  href={`/officer/grievances/${item.id}`}
-                  className="flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-surface-elevated/60 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-info-text">
-                        {item.id}
-                      </span>
-                      <PriorityBadge priority={item.priority} />
-                    </div>
-                    <p className="mt-1 truncate text-sm font-medium text-fg">{item.title}</p>
-                    <p className="mt-0.5 text-xs text-fg-muted">
-                      {tCategory(item.category)} · {item.ward} ·{" "}
-                      {formatDate(item.updatedOn, locale)}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      "inline-flex w-fit shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset",
-                      workflowStatusStyle(item.workflowStatus),
-                    )}
+          {recentActivity.length === 0 ? (
+            <div className="px-5 py-10 text-center text-sm text-fg-muted">
+              No citizen complaints recorded in PostgreSQL yet.
+            </div>
+          ) : (
+            <ul className="divide-y divide-border-subtle">
+              {recentActivity.map((item) => (
+                <li key={item.id}>
+                  <Link
+                    href={`/officer/grievances/${item.id}`}
+                    className="flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-surface-elevated/60 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    {translateWorkflowStatus(item.workflowStatus, t)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-info-text">
+                          {item.id}
+                        </span>
+                        <PriorityBadge priority={item.priority} />
+                      </div>
+                      <p className="mt-1 truncate text-sm font-medium text-fg">{item.title}</p>
+                      <p className="mt-0.5 text-xs text-fg-muted">
+                        {tCategory(item.category)} · {item.ward} ·{" "}
+                        {formatDate(item.updatedOn, locale)}
+                      </p>
+                    </div>
+                    <span
+                      className={cn(
+                        "inline-flex w-fit shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset",
+                        workflowStatusStyle(item.workflowStatus),
+                      )}
+                    >
+                      {translateWorkflowStatus(item.workflowStatus, t)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
 
@@ -221,44 +233,50 @@ export default function OfficerDashboardView({ grievances }: OfficerDashboardVie
             </Button>
           </div>
 
-          <ul className="flex-1 space-y-3">
-            {officerIncidents.map((inc) => (
-              <li
-                key={inc.id}
-                className="rounded-xl border border-border-subtle bg-surface-elevated/55 p-3.5 transition-colors hover:border-border-strong"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Link
-                    href={`/officer/incidents/${inc.id}`}
-                    className="font-mono text-xs font-semibold text-info-text hover:underline"
-                  >
-                    {inc.id}
-                  </Link>
-                  <span
-                    className={cn(
-                      "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset",
-                      incidentStatusStyle(inc.status),
-                    )}
-                  >
-                    {translateIncidentStatus(inc.status, t)}
-                  </span>
-                </div>
-                <p className="mt-1.5 text-sm font-medium text-fg">{inc.title}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-fg-muted">{inc.ward} ·</span>
-                  {inc.relatedGrievanceIds.map((gid) => (
+          {incidents.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border-subtle p-6 text-center text-xs text-fg-muted">
+              No active multi-complaint or high-urgency incidents yet.
+            </div>
+          ) : (
+            <ul className="flex-1 space-y-3">
+              {incidents.map((inc) => (
+                <li
+                  key={inc.id}
+                  className="rounded-xl border border-border-subtle bg-surface-elevated/55 p-3.5 transition-colors hover:border-border-strong"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <Link
-                      key={gid}
-                      href={`/officer/grievances/${gid}`}
-                      className="rounded bg-info-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-info-text ring-1 ring-info-ring hover:opacity-80"
+                      href={`/officer/incidents/${inc.id}`}
+                      className="font-mono text-xs font-semibold text-info-text hover:underline"
                     >
-                      {gid}
+                      {inc.id}
                     </Link>
-                  ))}
-                </div>
-              </li>
-            ))}
-          </ul>
+                    <span
+                      className={cn(
+                        "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset",
+                        incidentStatusStyle(inc.status),
+                      )}
+                    >
+                      {translateIncidentStatus(inc.status, t)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm font-medium text-fg">{inc.title}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-fg-muted">{inc.ward} ·</span>
+                    {inc.relatedGrievanceIds.map((gid) => (
+                      <Link
+                        key={gid}
+                        href={`/officer/grievances/${gid}`}
+                        className="rounded bg-info-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-info-text ring-1 ring-info-ring hover:opacity-80"
+                      >
+                        {gid}
+                      </Link>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
 
@@ -276,7 +294,7 @@ export default function OfficerDashboardView({ grievances }: OfficerDashboardVie
         </div>
 
         <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {officerDepartmentPerformance.map((dept) => (
+          {departmentPerformance.map((dept) => (
             <li
               key={dept.department}
               className="rounded-xl border border-border-subtle bg-surface-elevated/45 p-3.5"

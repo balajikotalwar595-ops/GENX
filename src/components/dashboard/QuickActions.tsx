@@ -32,9 +32,15 @@ const ACTION_STYLES: Record<
 
 interface QuickActionsProps {
   actions: QuickAction[];
+  unreadNotifications?: number;
+  latestComplaintId?: string;
 }
 
-export default function QuickActions({ actions }: QuickActionsProps) {
+export default function QuickActions({
+  actions,
+  unreadNotifications = 0,
+  latestComplaintId,
+}: QuickActionsProps) {
   const { t } = useI18n();
 
   return (
@@ -52,10 +58,14 @@ export default function QuickActions({ actions }: QuickActionsProps) {
         <ul className="grid grid-cols-1 gap-2 p-3 md:grid-cols-3 2xl:grid-cols-1">
           {actions.map((action) => {
             const { Icon, icon, titleKey, descKey } = ACTION_STYLES[action.key];
+            const href =
+              action.key === "track" && latestComplaintId
+                ? `/track?id=${encodeURIComponent(latestComplaintId)}`
+                : action.href;
             return (
               <li key={action.key}>
                 <Link
-                  href={action.href}
+                  href={href}
                   className="group flex h-full items-center gap-3.5 rounded-xl border border-transparent p-3 transition-colors hover:border-border-subtle hover:bg-surface-elevated"
                 >
                   <span
@@ -67,7 +77,14 @@ export default function QuickActions({ actions }: QuickActionsProps) {
                     <Icon className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-fg">{t(titleKey)}</span>
+                    <span className="flex items-center gap-2 text-sm font-semibold text-fg">
+                      <span className="truncate">{t(titleKey)}</span>
+                      {action.key === "notifications" && unreadNotifications > 0 && (
+                        <span className="rounded-full bg-danger-solid px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          {unreadNotifications}
+                        </span>
+                      )}
+                    </span>
                     <span className="mt-0.5 block text-xs leading-relaxed text-fg-muted">
                       {t(descKey)}
                     </span>

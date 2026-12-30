@@ -1,11 +1,22 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import OfficerSidebar from "./OfficerSidebar";
 import OfficerTopbar from "./OfficerTopbar";
-import { officerAlerts, officerNavItems } from "@/data/officer";
+import { officerNavItems } from "@/data/officer";
 import { useI18n } from "@/i18n/provider";
+import {
+  loadOfficerDismissedIds,
+  loadOfficerReadIds,
+  OFFICER_NOTIFICATIONS_UPDATED_EVENT,
+} from "@/lib/officerNotificationStore";
+import type {
+  OfficerAlertItem,
+  OfficerGrievanceItem,
+  OfficerIncidentItem,
+  OfficerNotificationItem,
+} from "@/types/officer";
 
 interface OfficerShellProps {
   pageTitle?: string;
@@ -22,6 +33,7 @@ function resolveOfficerActiveKey(pathname: string): string {
   if (pathname.startsWith("/officer/sla")) return "sla";
   if (pathname.startsWith("/officer/verification")) return "verification";
   if (pathname.startsWith("/officer/audit")) return "audit";
+  if (pathname.startsWith("/officer/notifications")) return "notifications";
   if (pathname.startsWith("/officer/settings")) return "settings";
   if (pathname.startsWith("/officer/history")) return "overview";
   if (pathname.startsWith("/officer/reports")) return "overview";
@@ -37,6 +49,71 @@ export default function OfficerShell({
   const pathname = usePathname();
   const { t } = useI18n();
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+  const [liveAlerts, setLiveAlerts] = useState<OfficerAlertItem[]>([]);
+  const [liveNotifications, setLiveNotifications] = useState<OfficerNotificationItem[]>([]);
+  const [liveGrievances, setLiveGrievances] = useState<OfficerGrievanceItem[]>([]);
+  const [liveIncidents, setLiveIncidents] = useState<OfficerIncidentItem[]>([]);
+  const [readIds, setReadIds] = useState<string[]>([]);
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const syncLocal = (): void => {
+      setReadIds(loadOfficerReadIds());
+      setDismissedIds(loadOfficerDismissedIds());
+    };
+    syncLocal();
+    window.addEventListener(OFFICER_NOTIFICATIONS_UPDATED_EVENT, syncLocal);
+    window.addEventListener("storage", syncLocal);
+    return () => {
+      window.removeEventListener(OFFICER_NOTIFICATIONS_UPDATED_EVENT, syncLocal);
+      window.removeEventListener("storage", syncLocal);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadOverview = async (): Promise<void> => {
+      try {
+        const res = await fetch("/api/officer/overview", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          grievances?: OfficerGrievanceItem[];
+          incidents?: OfficerIncidentItem[];
+          alerts?: OfficerAlertItem[];
+          notifications?: OfficerNotificationItem[];
+        };
+        if (!active) return;
+        setLiveGrievances(data.grievances ?? []);
+        setLiveIncidents(data.incidents ?? []);
+        setLiveAlerts(data.alerts ?? []);
+        setLiveNotifications(data.notifications ?? []);
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    void loadOverview();
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  const { visibleNotifications, unreadCount } = useMemo(() => {
+    const dismissedSet = new Set(dismissedIds);
+    const readSet = new Set(readIds);
+    const visible = liveNotifications.filter((n) => !dismissedSet.has(n.id));
+    const unread = visible.filter((n) => !readSet.has(n.id)).length;
+    return { visibleNotifications: visible, unreadCount: unread };
+  }, [liveNotifications, readIds, dismissedIds]);
+
+  const resolvedNavItems = useMemo(
+    () =>
+      officerNavItems.map((item) =>
+        item.key === "notifications"
+          ? { ...item, badge: unreadCount > 0 ? unreadCount : undefined }
+          : item,
+      ),
+    [unreadCount],
+  );
 
   const activeKey = resolveOfficerActiveKey(pathname);
   const resolvedTitle = pageTitle ?? t(pageTitleKey, pageTitleVars);
@@ -58,7 +135,7 @@ export default function OfficerShell({
   return (
     <div className="min-h-screen bg-app-bg text-fg">
       <OfficerSidebar
-        items={officerNavItems}
+        items={resolvedNavItems}
         activeKey={activeKey}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
@@ -68,7 +145,11 @@ export default function OfficerShell({
         <OfficerTopbar
           pageTitle={resolvedTitle}
           breadcrumbCurrent={resolvedTitle}
-          alerts={officerAlerts}
+          alerts={liveAlerts}
+          notifications={visibleNotifications}
+          unreadCount={unreadCount}
+          grievances={liveGrievances}
+          incidents={liveIncidents}
           onMenuClick={() => setSidebarOpen(true)}
         />
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">

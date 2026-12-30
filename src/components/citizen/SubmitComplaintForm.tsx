@@ -15,6 +15,7 @@ import {
   Copy,
   FileImage,
   FileText,
+  LoaderCircle,
   MapPin,
   Paperclip,
   Plus,
@@ -28,7 +29,7 @@ import { FormField, SelectInput, TextArea, TextInput } from "@/components/ui/For
 import CurrentLocationInput, { type GeoCoordinates } from "@/components/ui/CurrentLocationInput";
 import LocationPreviewMap from "./LocationPreviewMap";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
-import { saveSubmittedComplaint } from "@/lib/complaintStore";
+import { createComplaintViaApi, getTicketCode } from "@/lib/complaintStore";
 import { formatFileSize } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type {
@@ -87,6 +88,8 @@ export default function SubmitComplaintForm() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState<boolean>(false);
   const [errors, setErrors] = useState<FormErrors>({});
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submittedRecord, setSubmittedRecord] = useState<ComplaintDetail | null>(null);
   const [copiedId, setCopiedId] = useState<boolean>(false);
   const filesRef = useRef<SelectedEvidenceFile[]>([]);
@@ -216,8 +219,9 @@ export default function SubmitComplaintForm() {
     }
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
+    setSubmitError(null);
     const validationErrors = validate();
     setErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) {
@@ -233,22 +237,32 @@ export default function SubmitComplaintForm() {
       note: "Attached by citizen during complaint submission.",
     }));
 
-    const created = saveSubmittedComplaint({
-      title,
-      category: category as ComplaintCategory,
-      priority,
-      description,
-      ward,
-      location,
-      landmark,
-      coordinates: { lat: selectedCoords.lat, lng: selectedCoords.lng },
-      evidence,
-      submittedByName: user?.displayName ?? undefined,
-      submittedByEmail: user?.email ?? undefined,
-    });
+    setSubmitting(true);
+    try {
+      const created = await createComplaintViaApi({
+        title,
+        category: category as ComplaintCategory,
+        priority,
+        description,
+        ward,
+        location,
+        landmark,
+        coordinates: { lat: selectedCoords.lat, lng: selectedCoords.lng },
+        evidence,
+        submittedByUid: user?.uid ?? undefined,
+        submittedByName: user?.displayName ?? undefined,
+        submittedByEmail: user?.email ?? undefined,
+      });
 
-    setCopiedId(false);
-    setSubmittedRecord(created);
+      setCopiedId(false);
+      setSubmittedRecord(created);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : "Failed to save complaint in PostgreSQL.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const resetForm = (): void => {
@@ -273,7 +287,7 @@ export default function SubmitComplaintForm() {
   const handleCopyTicketId = async (): Promise<void> => {
     if (!submittedRecord) return;
     try {
-      await navigator.clipboard.writeText(submittedRecord.id);
+      await navigator.clipboard.writeText(getTicketCode(submittedRecord));
       setCopiedId(true);
       setTimeout(() => setCopiedId(false), 2000);
     } catch {
@@ -611,12 +625,32 @@ export default function SubmitComplaintForm() {
               <p className="mt-1">{t("submit.preserveBody")}</p>
             </div>
 
+            {submitError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-start gap-2 rounded-xl border border-danger-ring bg-danger-soft px-3.5 py-2.5 text-xs text-danger-text"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{submitError}</span>
+              </div>
+            )}
+
             <div className="mt-5 space-y-2.5">
-              <Button type="submit" size="lg" className="w-full">
-                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                {t("submit.submitButton")}
+              <Button type="submit" size="lg" disabled={submitting} className="w-full">
+                {submitting ? (
+                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                )}
+                {submitting ? "Saving to Database..." : t("submit.submitButton")}
               </Button>
-              <Button type="button" variant="secondary" className="w-full" onClick={resetForm}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submitting}
+                className="w-full"
+                onClick={resetForm}
+              >
                 {t("submit.clearButton")}
               </Button>
             </div>
@@ -643,10 +677,13 @@ export default function SubmitComplaintForm() {
             <div className="flex items-center justify-between gap-3 rounded-xl border border-accent-ring bg-accent-soft px-4 py-3">
               <div className="min-w-0">
                 <p className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
-                  Complaint Ticket ID
+                  Unique Ticket ID
                 </p>
                 <p className="mt-0.5 font-mono text-base font-bold text-accent-text">
-                  {submittedRecord.id}
+                  {getTicketCode(submittedRecord)}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-fg-muted">
+                  Ref: {submittedRecord.id}
                 </p>
               </div>
               <button
@@ -685,7 +722,10 @@ export default function SubmitComplaintForm() {
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Submit Another
               </Button>
-              <Button href={`/track?id=${encodeURIComponent(submittedRecord.id)}`} variant="primary">
+              <Button
+                href={`/track?id=${encodeURIComponent(getTicketCode(submittedRecord))}`}
+                variant="primary"
+              >
                 {t("submit.dialogTrack")}
               </Button>
             </div>

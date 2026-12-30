@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import HotspotMapView from "@/components/officer/HotspotMapView";
-import { officerGrievances } from "@/data/officer";
+import { getOfficerGrievancesFromDb } from "@/backend/services/officerService";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Geographic Hotspots (Officer Prototype)",
+  title: "Geographic Hotspots",
 };
 
-export default function OfficerHotspotsPage() {
+export default async function OfficerHotspotsPage() {
+  const { grievances } = await getOfficerGrievancesFromDb();
+
   return (
     <OfficerShell pageTitleKey="pages.officerHotspots">
       <div className="space-y-6">
@@ -19,9 +22,7 @@ export default function OfficerHotspotsPage() {
           descriptionKey="officerOps.hotspotsDesc"
         />
 
-        <MockDataBanner messageKey="officerOps.hotspotsBanner" />
-
-        <HotspotMapView grievances={officerGrievances} />
+        <HotspotMapView grievances={grievances} />
       </div>
     </OfficerShell>
   );
