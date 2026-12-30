@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowUp,
   Check,
   CheckCircle2,
@@ -16,12 +15,9 @@ import {
   Mic,
   PhoneCall,
   Plus,
-  RotateCcw,
   ShieldAlert,
   Sparkles,
   Square,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import Button from "@/components/ui/Button";
@@ -157,6 +153,12 @@ const REASON_LABEL_KEY: Record<string, string> = {
   ai_unavailable: "aiIntake.reasonAiUnavailable",
 };
 
+const FEEDBACK_TOAST_TEXT: Record<Locale, string> = {
+  en: "Thank you for your feedback",
+  hi: "आपकी प्रतिक्रिया के लिए धन्यवाद",
+  mr: "तुमच्या अभिप्रायाबद्दल धन्यवाद",
+};
+
 const STT_ERROR_KEY: Record<VoiceErrorCode, string> = {
   unsupported: "aiIntake.sttErrUnsupported",
   insecure_context: "aiIntake.sttErrInsecureContext",
@@ -165,6 +167,7 @@ const STT_ERROR_KEY: Record<VoiceErrorCode, string> = {
   too_large: "aiIntake.sttErrTooLarge",
   empty_transcript: "aiIntake.sttErrEmpty",
   rate_limited: "aiIntake.sttErrRateLimited",
+  stt_server_off: "aiIntake.sttErrServerOff",
   stt_unavailable: "aiIntake.sttErrUnavailable",
 };
 
@@ -210,8 +213,10 @@ export default function AiIntakeAssistant({
   const [fileError, setFileError] = useState<string | null>(null);
   const [editingField, setEditingField] = useState<IntakeFieldKey | null>(null);
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
-  const [startOverConfirmOpen, setStartOverConfirmOpen] = useState<boolean>(false);
   const [transcriptNotice, setTranscriptNotice] = useState<boolean>(false);
+  const [draftSelections, setDraftSelections] = useState<Record<string, string>>({});
+  const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef<boolean>(false);
@@ -241,8 +246,17 @@ export default function AiIntakeAssistant({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  const showFeedbackToast = () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setFeedbackToast(FEEDBACK_TOAST_TEXT[chatLocale]);
+    toastTimerRef.current = setTimeout(() => {
+      setFeedbackToast(null);
+    }, 2500);
+  };
 
   // Auto-grow composer textarea up to 5 lines without showing a resize handle.
   useEffect(() => {
@@ -264,7 +278,6 @@ export default function AiIntakeAssistant({
   }, [messages.length, streamingText]);
 
   const activeStepIndex = STEPS.indexOf(draftReady ? "review" : activeStep);
-  const hasUserMessages = messages.some((m) => m.role === "user");
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id ?? null;
 
   const updateAssistantMessage = (id: string, patch: Partial<IntakeChatMessage>) => {
@@ -391,6 +404,7 @@ export default function AiIntakeAssistant({
           ),
           questionCount: Math.min(snapshotBefore.questionCount, MAX_AI_QUESTIONS),
           locationAlreadyShared: Boolean(geoCoords || snapshotBefore.draft.location.trim()),
+          attachedFileCount: files.length,
         }),
       });
 
@@ -448,16 +462,20 @@ export default function AiIntakeAssistant({
           } else if (event.type === "tool_call" && event.toolName === "request_location") {
             locationToolRequested = true;
           } else if (event.type === "partial") {
-            const combined = [event.assistantMessage, event.nextQuestion].filter(Boolean).join("\n\n");
+            const msg = event.assistantMessage?.trim() ?? "";
+            const q = event.nextQuestion?.trim() ?? "";
+            const combined = q && !msg.includes(q) ? [msg, q].filter(Boolean).join("\n\n") : msg;
             if (combined) setStreamingText(combined);
             if (event.activeStep) onActiveStepChange(event.activeStep);
           } else if (event.type === "done") {
             const data = event.data;
-            const textParts = [data.assistantMessage, data.nextQuestion].filter(Boolean);
+            const msg = data.assistantMessage.trim();
+            const q = data.nextQuestion?.trim() ?? "";
+            const fullText = q && !msg.includes(q) ? [msg, q].filter(Boolean).join("\n\n") : msg;
             const assistantMsg: IntakeChatMessage = {
               id: makeMessageId(),
               role: "assistant",
-              content: textParts.join("\n\n"),
+              content: fullText,
               quickReplies: data.quickReplies,
               step: data.activeStep,
               createdAt: new Date().toISOString(),
@@ -483,8 +501,6 @@ export default function AiIntakeAssistant({
                 snapshotBefore.manualFields,
               );
             }
-
-            void tts.play(assistantMsg.id, assistantMsg.content, chatLocale, { manual: false });
           } else if (event.type === "error") {
             onPolicyChange(event.policy);
             setErrorMsg(t("aiIntake.errUnavailable"));
@@ -530,11 +546,12 @@ export default function AiIntakeAssistant({
     });
   };
 
-  const handleOptionSelect = (assistantMsgId: string, optionText: string) => {
-    if (inFlightRef.current || streaming) return;
+  const handleOptionSubmit = (assistantMsgId: string) => {
+    const optionText = draftSelections[assistantMsgId];
+    if (!optionText || inFlightRef.current || streaming) return;
 
     const snapshot = captureSnapshot();
-    // Mark choice inside the assistant bubble and lock that list — NO separate user bubble added!
+    // Mark choice inside the assistant message and lock that list — NO separate user bubble added.
     const lockedConversation = messages.map((m) =>
       m.id === assistantMsgId
         ? { ...m, selectedOption: optionText, optionsLocked: true }
@@ -542,6 +559,11 @@ export default function AiIntakeAssistant({
           ? { ...m, optionsLocked: true }
           : m,
     );
+    setDraftSelections((prev) => {
+      const next = { ...prev };
+      delete next[assistantMsgId];
+      return next;
+    });
     const hiddenTurn: IntakeChatMessage = {
       id: makeMessageId(),
       role: "user",
@@ -588,31 +610,6 @@ export default function AiIntakeAssistant({
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     sendFreeTextTurn(input);
-  };
-
-  const handleBack = (): void => {
-    if (streaming || messages.length === 0) return;
-    setErrorMsg(null);
-    let idx = messages.length - 1;
-    while (idx >= 0 && messages[idx].role === "assistant") idx -= 1;
-    if (idx < 0) return;
-    const targetUser = messages[idx];
-    const kept = messages.slice(0, idx).map((m) =>
-      m.role === "assistant" && m.id === messages[idx - 1]?.id
-        ? { ...m, optionsLocked: false, selectedOption: undefined }
-        : m,
-    );
-    const assistantAfter = messages[idx + 1];
-    if (assistantAfter?.snapshotBefore) {
-      onRestoreSnapshot(assistantAfter.snapshotBefore);
-    } else {
-      onDraftReadyChange(false);
-      const qCount = kept.filter((m) => m.role === "assistant").length;
-      onQuestionCountChange(Math.min(MAX_AI_QUESTIONS, qCount));
-    }
-    messagesRef.current = kept;
-    onMessagesChange(kept);
-    if (!targetUser.hiddenFromUi) setInput(targetUser.content);
   };
 
   const handleEditMessage = (index: number): void => {
@@ -911,83 +908,29 @@ export default function AiIntakeAssistant({
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         {/* Main guided chat column */}
         <section className="flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-card xl:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3.5 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text ring-1 ring-accent-ring">
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="truncate text-sm font-semibold text-fg sm:text-base">
-                  {t("aiIntake.chatTitle")}
-                </h2>
-                <p className="truncate text-[11px] text-fg-muted">
-                  {t("aiIntake.questionCounter", {
-                    current: Math.min(questionCount, MAX_AI_QUESTIONS),
-                    max: MAX_AI_QUESTIONS,
-                  })}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={tts.toggleMute}
-                aria-label={tts.muted ? t("aiIntake.ttsUnmuteAria") : t("aiIntake.ttsMuteAria")}
-                aria-pressed={tts.muted}
-                title={tts.muted ? t("aiIntake.ttsUnmuteAria") : t("aiIntake.ttsMuteAria")}
-                className={cn(
-                  "inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
-                  tts.muted
-                    ? "border-border-subtle bg-surface-elevated text-fg-muted hover:text-fg"
-                    : "border-accent-ring bg-accent-soft text-accent-text hover:opacity-90",
-                )}
-              >
-                {tts.muted ? (
-                  <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span className="hidden sm:inline">
-                  {tts.muted ? t("aiIntake.ttsMutedLabel") : t("aiIntake.ttsUnmutedLabel")}
-                </span>
-              </button>
-              {archivedCount > 0 && (
-                <span className="inline-flex min-h-9 items-center rounded-full bg-surface-elevated px-2.5 text-[11px] font-medium text-fg-secondary">
-                  {t("aiIntake.archivedCountBadge", { count: archivedCount })}
-                </span>
-              )}
-              {hasUserMessages && (
-                <button
-                  type="button"
-                  onClick={handleBack}
-                  disabled={streaming}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 text-xs font-medium text-fg-secondary hover:bg-surface-elevated hover:text-fg disabled:opacity-50"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t("aiIntake.backBtn")}
-                </button>
-              )}
-              {(hasUserMessages || draftReady) && (
-                <button
-                  type="button"
-                  onClick={() => setStartOverConfirmOpen(true)}
-                  disabled={streaming}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 text-xs font-medium text-fg-secondary hover:bg-surface-elevated hover:text-fg disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t("aiIntake.startOverBtn")}
-                </button>
-              )}
+          <div className="flex items-center gap-2.5 border-b border-border-subtle px-4 py-3.5 sm:px-5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text ring-1 ring-accent-ring">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold text-fg sm:text-base">
+                {t("aiIntake.chatTitle")}
+              </h2>
+              <p className="truncate text-[11px] text-fg-muted">
+                {t("aiIntake.questionCounter", {
+                  current: Math.min(questionCount, MAX_AI_QUESTIONS),
+                  max: MAX_AI_QUESTIONS,
+                })}
+              </p>
             </div>
           </div>
 
           {/* Conversation thread */}
-          <div className="min-h-65 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+          <div className="min-h-65 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5">
             {messages.length === 0 && !streaming && (
               <div className="space-y-4">
                 <div>
-                  <div className="max-w-[92%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
+                  <div className="max-w-[95%] text-sm leading-relaxed text-fg sm:max-w-[88%]">
                     <p className="font-medium text-fg">{t("aiIntake.greeting")}</p>
                     <p className="mt-1 text-xs text-fg-secondary">{t("aiIntake.greetingHint")}</p>
                   </div>
@@ -1001,7 +944,6 @@ export default function AiIntakeAssistant({
                         "greeting",
                         `${t("aiIntake.greeting")} ${t("aiIntake.greetingHint")}`,
                         chatLocale,
-                        { manual: true },
                       )
                     }
                   />
@@ -1054,57 +996,81 @@ export default function AiIntakeAssistant({
               const hasOptions = Boolean(msg.quickReplies && msg.quickReplies.length > 0);
               const isLocked = Boolean(msg.optionsLocked || msg.selectedOption || streaming);
               const isLatestAssistant = msg.id === lastAssistantId;
+              const activeChoice = msg.selectedOption ?? draftSelections[msg.id] ?? "";
 
               return (
                 <div key={msg.id} className="flex flex-col items-start">
-                  <div className="w-full max-w-[94%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[84%]">
+                  {/* Flat assistant reply text — no bubble or box */}
+                  <div className="w-full max-w-[96%] text-sm leading-relaxed text-fg sm:max-w-[88%]">
                     <p className="whitespace-pre-line">{msg.content}</p>
 
                     {renderLocationStatus(msg.locationToolState)}
 
                     {hasOptions && (
-                      <div
-                        role="radiogroup"
-                        aria-label={t("aiIntake.quickRepliesAria")}
-                        className="mt-3 space-y-1.5 border-t border-border-subtle pt-3"
-                      >
-                        {msg.quickReplies!.slice(0, 4).map((option) => {
-                          const selected = msg.selectedOption === option;
-                          return (
-                            <button
-                              key={option}
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              disabled={isLocked}
-                              onClick={() => handleOptionSelect(msg.id, option)}
-                              className={cn(
-                                "flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors sm:text-sm",
-                                selected
-                                  ? "border-brand-600 bg-accent-soft text-accent-text"
-                                  : isLocked
-                                    ? "cursor-default border-border-subtle bg-surface/60 text-fg-muted opacity-75"
-                                    : "border-border-subtle bg-surface text-fg hover:border-brand-500 hover:bg-accent-soft/50",
-                              )}
-                            >
-                              <span
-                                aria-hidden="true"
+                      <div className="mt-3 space-y-2.5">
+                        <div
+                          role="radiogroup"
+                          aria-label={t("aiIntake.quickRepliesAria")}
+                          className="space-y-1.5"
+                        >
+                          {msg.quickReplies!.slice(0, 4).map((option) => {
+                            const selected = activeChoice === option;
+                            return (
+                              <button
+                                key={option}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                disabled={isLocked}
+                                onClick={() =>
+                                  setDraftSelections((prev) => ({ ...prev, [msg.id]: option }))
+                                }
                                 className={cn(
-                                  "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
+                                  "flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors sm:text-sm",
                                   selected
-                                    ? "border-brand-600 bg-brand-600"
-                                    : "border-border-strong bg-surface",
+                                    ? "border-brand-600 bg-accent-soft text-accent-text"
+                                    : isLocked
+                                      ? "cursor-default border-border-subtle bg-surface-elevated/50 text-fg-muted opacity-75"
+                                      : "border-border-subtle bg-surface text-fg hover:border-brand-500 hover:bg-accent-soft/50",
                                 )}
                               >
-                                {selected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
-                              </span>
-                              <span className="min-w-0 flex-1">{option}</span>
-                            </button>
-                          );
-                        })}
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
+                                    selected
+                                      ? "border-brand-600 bg-brand-600"
+                                      : "border-border-strong bg-surface",
+                                  )}
+                                >
+                                  {selected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                                </span>
+                                <span className="min-w-0 flex-1">{option}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {!isLocked && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="primary"
+                            disabled={!draftSelections[msg.id]}
+                            onClick={() => handleOptionSubmit(msg.id)}
+                          >
+                            {t("aiIntake.submitOptionBtn")}
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
+
+                  {tts.failedId === msg.id && (
+                    <p className="mt-1 text-[11px] text-warning-text">
+                      {t("aiIntake.ttsErrAllFailed")}
+                    </p>
+                  )}
 
                   <AiMessageActions
                     text={msg.content}
@@ -1114,10 +1080,11 @@ export default function AiIntakeAssistant({
                     feedback={msg.feedback ?? null}
                     canRegenerate={isLatestAssistant && Boolean(msg.snapshotBefore)}
                     disabled={streaming}
-                    onPlayToggle={() =>
-                      void tts.play(msg.id, msg.content, chatLocale, { manual: true })
-                    }
-                    onFeedback={(next) => updateAssistantMessage(msg.id, { feedback: next })}
+                    onPlayToggle={() => void tts.play(msg.id, msg.content, chatLocale)}
+                    onFeedback={(next) => {
+                      updateAssistantMessage(msg.id, { feedback: next });
+                      if (next) showFeedbackToast();
+                    }}
                     onRegenerate={() => handleRegenerate(msg.id)}
                   />
                 </div>
@@ -1126,27 +1093,22 @@ export default function AiIntakeAssistant({
 
             {streaming && (
               <div className="flex justify-start" aria-live="polite">
-                <div className="max-w-[92%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
-                  {streamingText ? (
-                    <div className="space-y-1.5">
-                      <p className="whitespace-pre-line">{streamingText}</p>
-                      <span className="inline-flex items-center gap-1 text-[11px] text-fg-muted">
-                        <LoaderCircle className="h-3 w-3 animate-spin text-accent-text" aria-hidden="true" />
-                        {t("aiIntake.thinking")}
-                      </span>
-                    </div>
-                  ) : (
-                    <span className="inline-flex items-center gap-2 text-xs text-fg-muted">
-                      <LoaderCircle className="h-4 w-4 animate-spin text-accent-text" aria-hidden="true" />
-                      <span>{t("aiIntake.thinking")}</span>
-                      <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent-text [animation-delay:-0.3s]" />
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent-text [animation-delay:-0.15s]" />
-                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent-text" />
-                      </span>
+                {streamingText ? (
+                  <div className="max-w-[96%] text-sm leading-relaxed text-fg sm:max-w-[88%]">
+                    <p className="whitespace-pre-line">{streamingText}</p>
+                    <span className="mt-1.5 inline-flex items-center gap-1" aria-hidden="true">
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-600 dark:bg-brand-400 [animation-delay:-0.3s]" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-600 dark:bg-brand-400 [animation-delay:-0.15s]" />
+                      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-600 dark:bg-brand-400" />
                     </span>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 py-2" aria-label={t("aiIntake.thinking")}>
+                    <span className="h-2.5 w-2.5 animate-bounce rounded-full bg-brand-600 dark:bg-brand-400 [animation-delay:-0.3s]" />
+                    <span className="h-2.5 w-2.5 animate-bounce rounded-full bg-brand-500 dark:bg-brand-300 [animation-delay:-0.15s]" />
+                    <span className="h-2.5 w-2.5 animate-bounce rounded-full bg-brand-400 dark:bg-brand-200" />
+                  </div>
+                )}
               </div>
             )}
 
@@ -1569,38 +1531,15 @@ export default function AiIntakeAssistant({
         </aside>
       </div>
 
-      <Dialog
-        open={startOverConfirmOpen}
-        onClose={() => setStartOverConfirmOpen(false)}
-        title={t("aiIntake.startOverDialogTitle")}
-        description={t("aiIntake.startOverDialogDesc")}
-      >
-        <div className="space-y-4 text-sm text-fg-secondary">
-          <p className="leading-relaxed">{t("aiIntake.startOverDialogBody")}</p>
-          <div className="flex flex-wrap justify-end gap-2.5">
-            <Button variant="secondary" onClick={() => setStartOverConfirmOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setStartOverConfirmOpen(false);
-                setErrorMsg(null);
-                setFileError(null);
-                setStoppedNotice(false);
-                setTranscriptNotice(false);
-                recorder.cancelRecording();
-                recorder.clearError();
-                tts.stop();
-                setInput("");
-                onStartOver();
-              }}
-            >
-              {t("aiIntake.startOverConfirmBtn")}
-            </Button>
-          </div>
+      {feedbackToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-accent-ring bg-surface px-4 py-2 text-xs font-semibold text-accent-text shadow-elevated"
+        >
+          {feedbackToast}
         </div>
-      </Dialog>
+      )}
 
       <Dialog
         open={confirmOpen}

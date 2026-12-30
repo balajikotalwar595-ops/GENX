@@ -1,7 +1,11 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, streamText } from "ai";
 import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
-import { INTAKE_LIMITS, MAX_AI_QUESTIONS } from "@/backend/config/temporaryIntakePolicy";
+import {
+  INTAKE_LIMITS,
+  MAX_AI_QUESTIONS,
+  isGreetingOnlyConversation,
+} from "@/backend/config/temporaryIntakePolicy";
 import { redactPiiForLlm } from "@/backend/security/piiRedactor";
 import { checkRateLimit, getClientIp } from "@/backend/security/rateLimit";
 import {
@@ -34,6 +38,37 @@ function emptyPolicy() {
   };
 }
 
+const WARD_MATCH_TOKENS: Record<string, readonly string[]> = {
+  "Ward 3 – Civil Lines": ["ward 3", "civil lines", "वार्ड 3", "सिव्हिल लाइन्स", "सिविल लाइन्स"],
+  "Ward 5 – Shivaji Nagar": ["ward 5", "shivaji nagar", "वार्ड 5", "शिवाजी नगर"],
+  "Ward 7 – Lakeview": ["ward 7", "lakeview", "lake view", "वार्ड 7", "लेकव्ह्यू", "लेकव्यू"],
+  "Ward 9 – Station Road": ["ward 9", "station road", "वार्ड 9", "स्टेशन रोड"],
+  "Ward 12 – Sector 12": ["ward 12", "sector 12", "वार्ड 12", "सेक्टर 12"],
+  "Ward 14 – MG Road": ["ward 14", "mg road", "m.g. road", "वार्ड 14", "एमजी रोड"],
+};
+
+function isWardMentionedByCitizen(ward: string, rawUserTexts: readonly string[]): boolean {
+  const tokens = WARD_MATCH_TOKENS[ward];
+  if (!tokens) return false;
+  const combined = rawUserTexts.join(" ").toLowerCase();
+  return tokens.some((tok) => combined.includes(tok));
+}
+
+function filterAllowedQuickReplies(replies: string[]): string[] {
+  const allowedWards = new Set<string>(WARD_OPTIONS as readonly string[]);
+  const wardLikeRe = /\b(ward\s*\d+|वार्ड\s*\d+)\b/i;
+  return replies
+    .map((r) => r.trim())
+    .filter((r) => {
+      if (!r) return false;
+      if (wardLikeRe.test(r)) {
+        return allowedWards.has(r);
+      }
+      return true;
+    })
+    .slice(0, INTAKE_LIMITS.maxQuickReplies);
+}
+
 function cleanExtractedDraft(
   raw: {
     title: string | null;
@@ -47,6 +82,7 @@ function cleanExtractedDraft(
     impact: string | null;
   },
   minimumPriority: "Low" | "Medium" | "High" | "Critical" | null,
+  rawUserTexts: readonly string[],
 ): PartialIntakeDraft {
   const draft: PartialIntakeDraft = {};
   if (raw.title?.trim()) draft.title = raw.title.trim().slice(0, 160);
@@ -57,7 +93,12 @@ function cleanExtractedDraft(
     draft.priority = minimumPriority;
   }
   if (raw.description?.trim()) draft.description = raw.description.trim().slice(0, 2000);
-  if (raw.ward && (WARD_OPTIONS as readonly string[]).includes(raw.ward)) {
+  // Anti-hallucination guard: only fill ward if it is in WARD_OPTIONS AND mentioned by citizen.
+  if (
+    raw.ward &&
+    (WARD_OPTIONS as readonly string[]).includes(raw.ward) &&
+    isWardMentionedByCitizen(raw.ward, rawUserTexts)
+  ) {
     draft.ward = raw.ward;
   }
   if (raw.location?.trim()) draft.location = raw.location.trim().slice(0, 240);
@@ -153,8 +194,15 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const { locale, messages, currentDraft, manualFields, questionCount, locationAlreadyShared } =
-    validated.data;
+  const {
+    locale,
+    messages,
+    currentDraft,
+    manualFields,
+    questionCount,
+    locationAlreadyShared,
+    attachedFileCount,
+  } = validated.data;
 
   // Run deterministic emergency & sensitive checks BEFORE calling the LLM.
   // Raw citizen text is evaluated in memory only and never logged.
@@ -209,6 +257,7 @@ export async function POST(request: Request): Promise<Response> {
     manualFields,
     emergencyDetected: preCheckPolicy.emergency,
     locationAlreadyShared: Boolean(locationAlreadyShared || currentDraft?.location?.trim()),
+    attachedFileCount: attachedFileCount ?? 0,
   });
   const llmMessages = buildUntrustedMessages(redactedMessages);
 
@@ -298,19 +347,24 @@ export async function POST(request: Request): Promise<Response> {
           );
         }
 
+        const greetingOnly = isGreetingOnlyConversation(rawUserTexts);
+        const filteredReplies =
+          readyForDraft || greetingOnly || policy.emergency
+            ? []
+            : filterAllowedQuickReplies(output.quickReplies);
+
         const normalizedPayload: AiTurnPayload = {
           assistantMessage: output.assistantMessage.trim(),
           nextQuestion: readyForDraft ? null : (output.nextQuestion?.trim() ?? null),
           activeStep: readyForDraft ? "review" : output.activeStep,
           skippedSteps: Array.from(new Set(output.skippedSteps)),
-          quickReplies: readyForDraft
-            ? []
-            : output.quickReplies
-                .map((r) => r.trim())
-                .filter(Boolean)
-                .slice(0, INTAKE_LIMITS.maxQuickReplies),
+          quickReplies: filteredReplies,
           readyForDraft,
-          extractedDraft: cleanExtractedDraft(output.extractedDraft, policy.minimumPriority),
+          extractedDraft: cleanExtractedDraft(
+            output.extractedDraft,
+            policy.minimumPriority,
+            rawUserTexts,
+          ),
           confidence: output.confidence,
           reasoningSummary: output.reasoningSummary.trim(),
           requestLocation: shouldRequestLocation,

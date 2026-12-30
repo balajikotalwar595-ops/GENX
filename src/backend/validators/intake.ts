@@ -64,6 +64,7 @@ export const intakeChatRequestSchema = z
     manualFields: z.array(intakeFieldKeySchema).max(9).optional(),
     questionCount: z.number().int().min(0).max(MAX_AI_QUESTIONS),
     locationAlreadyShared: z.boolean().optional(),
+    attachedFileCount: z.number().int().min(0).max(4).optional(),
   })
   .strict();
 

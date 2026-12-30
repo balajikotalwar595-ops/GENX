@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { INTAKE_LIMITS } from "@/backend/config/temporaryIntakePolicy";
 import type { Locale } from "@/i18n/config";
 
-const MUTE_STORAGE_KEY = "nextciv-tts-muted";
-
 function localeToBcp47(locale: Locale): string {
   if (locale === "hi") return "hi-IN";
   if (locale === "mr") return "mr-IN";
@@ -25,32 +23,35 @@ function pickBrowserVoice(locale: Locale): SpeechSynthesisVoice | null {
   );
 }
 
+/**
+ * Manual play/stop TTS hook (no autoplay).
+ * Calls server Edge neural TTS first, and falls back to browser speechSynthesis
+ * when the route returns an error, times out, or audio playback is blocked.
+ */
 export function useIntakeTts() {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
-  const [muted, setMuted] = useState<boolean>(false);
   const [usedFallback, setUsedFallback] = useState<boolean>(false);
+  const [failedId, setFailedId] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(MUTE_STORAGE_KEY);
-      if (saved === "1") setMuted(true);
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const activeIdRef = useRef<string | null>(null);
 
   const stop = useCallback(() => {
+    activeIdRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
 
     if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = "";
+      const audio = audioRef.current;
+      // Detach handlers BEFORE clearing src so Chromium never fires a spurious onerror.
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onpause = null;
+      audio.pause();
+      audio.src = "";
       audioRef.current = null;
     }
 
@@ -81,45 +82,56 @@ export function useIntakeTts() {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
       setPlayingId(null);
       setLoadingId(null);
+      setFailedId(id);
       return;
     }
 
     try {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      if (synth.paused) synth.resume();
+
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = localeToBcp47(locale);
       const voice = pickBrowserVoice(locale);
       if (voice) utterance.voice = voice;
+
       utterance.onstart = () => {
+        if (activeIdRef.current !== id) return;
         setLoadingId(null);
         setPlayingId(id);
         setUsedFallback(true);
       };
       utterance.onend = () => {
+        if (activeIdRef.current !== id) return;
+        activeIdRef.current = null;
         setPlayingId(null);
         setLoadingId(null);
       };
       utterance.onerror = () => {
+        if (activeIdRef.current !== id) return;
+        activeIdRef.current = null;
         setPlayingId(null);
         setLoadingId(null);
+        setFailedId(id);
       };
+
       setLoadingId(null);
       setPlayingId(id);
       setUsedFallback(true);
-      window.speechSynthesis.speak(utterance);
+      synth.speak(utterance);
     } catch {
+      activeIdRef.current = null;
       setPlayingId(null);
       setLoadingId(null);
+      setFailedId(id);
     }
   }, []);
 
   const play = useCallback(
-    async (id: string, rawText: string, locale: Locale, options?: { manual?: boolean }) => {
-      const manual = options?.manual ?? false;
-      if (!manual && muted) return;
-
-      // Pressing play on the currently playing message toggles stop.
-      if (manual && (playingId === id || loadingId === id)) {
+    async (id: string, rawText: string, locale: Locale) => {
+      // Pressing play on the currently playing/loading message toggles stop.
+      if (activeIdRef.current === id) {
         stop();
         return;
       }
@@ -128,7 +140,9 @@ export function useIntakeTts() {
       if (!clipped) return;
 
       stop();
+      activeIdRef.current = id;
       setUsedFallback(false);
+      setFailedId(null);
       setLoadingId(id);
 
       const controller = new AbortController();
@@ -142,15 +156,18 @@ export function useIntakeTts() {
           body: JSON.stringify({ locale, text: clipped }),
         });
 
+        if (controller.signal.aborted || activeIdRef.current !== id) return;
+
         if (!response.ok || !(response.headers.get("content-type") ?? "").includes("audio/")) {
-          if (controller.signal.aborted) return;
           speakWithBrowserFallback(id, clipped, locale);
           return;
         }
 
         const blob = await response.blob();
-        if (controller.signal.aborted || blob.size === 0) {
-          if (!controller.signal.aborted) speakWithBrowserFallback(id, clipped, locale);
+        if (controller.signal.aborted || activeIdRef.current !== id) return;
+
+        if (blob.size === 0) {
+          speakWithBrowserFallback(id, clipped, locale);
           return;
         }
 
@@ -160,47 +177,41 @@ export function useIntakeTts() {
         audioRef.current = audio;
 
         audio.onended = () => {
-          stop();
+          if (activeIdRef.current === id) stop();
         };
         audio.onerror = () => {
-          if (!controller.signal.aborted) {
-            speakWithBrowserFallback(id, clipped, locale);
+          if (controller.signal.aborted || activeIdRef.current !== id) return;
+          // Clean up failed HTMLAudio element before falling back to browser speech.
+          audio.onended = null;
+          audio.onerror = null;
+          if (objectUrlRef.current) {
+            URL.revokeObjectURL(objectUrlRef.current);
+            objectUrlRef.current = null;
           }
+          audioRef.current = null;
+          speakWithBrowserFallback(id, clipped, locale);
         };
 
         await audio.play();
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && activeIdRef.current === id) {
           setLoadingId(null);
           setPlayingId(id);
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        if (activeIdRef.current !== id) return;
         speakWithBrowserFallback(id, clipped, locale);
       }
     },
-    [loadingId, muted, playingId, speakWithBrowserFallback, stop],
+    [speakWithBrowserFallback, stop],
   );
-
-  const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      if (next) stop();
-      try {
-        window.localStorage.setItem(MUTE_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }, [stop]);
 
   return {
     playingId,
     loadingId,
-    muted,
     usedFallback,
+    failedId,
     play,
     stop,
-    toggleMute,
   };
 }

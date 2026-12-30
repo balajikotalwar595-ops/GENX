@@ -16,6 +16,37 @@ function escapeXml(input: string): string {
     .replace(/'/g, "&apos;");
 }
 
+async function synthesizeWithEdge(voice: string, safeText: string): Promise<Buffer> {
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 15000,
+    synthesisTimeoutMs: 20000,
+    enableLogger: false,
+  });
+
+  try {
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(safeText);
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of audioStream) {
+      if (Buffer.isBuffer(chunk)) chunks.push(chunk);
+      else if (chunk instanceof Uint8Array) chunks.push(Buffer.from(chunk));
+    }
+
+    const audio = Buffer.concat(chunks);
+    if (audio.length === 0) {
+      throw new Error("Empty audio buffer");
+    }
+    return audio;
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
 export async function POST(request: Request): Promise<Response> {
   const clientIp = getClientIp(request);
   const rate = checkRateLimit("intake-tts", clientIp, {
@@ -84,52 +115,41 @@ export async function POST(request: Request): Promise<Response> {
   const voice = EDGE_TTS_VOICES[locale];
   const safeText = escapeXml(text.trim());
 
-  const tts = new MsEdgeTTS({
-    connectionTimeoutMs: 8000,
-    synthesisTimeoutMs: 15000,
-    enableLogger: false,
-  });
-
-  try {
-    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-    const { audioStream } = tts.toStream(safeText);
-
-    const chunks: Buffer[] = [];
-    for await (const chunk of audioStream) {
-      if (Buffer.isBuffer(chunk)) chunks.push(chunk);
-      else if (chunk instanceof Uint8Array) chunks.push(Buffer.from(chunk));
-    }
-
-    const audio = Buffer.concat(chunks);
-    if (audio.length === 0) {
-      throw new Error("Empty audio buffer");
-    }
-
-    return new Response(audio, {
-      status: 200,
-      headers: {
-        "Content-Type": "audio/mpeg",
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-        "X-TTS-Voice": voice,
-        "X-RateLimit-Limit": String(rate.limit),
-        "X-RateLimit-Remaining": String(rate.remaining),
-      },
-    });
-  } catch {
-    return Response.json(
-      {
-        errorCode: "tts_unavailable",
-        fallbackToBrowser: true,
-        message: "Neural voice service unavailable. Use browser speech fallback.",
-      },
-      { status: 503, headers: { "Cache-Control": "no-store" } },
-    );
-  } finally {
+  // Retry once on transient Edge TTS WebSocket connection timeouts.
+  let lastErrorName = "UnknownError";
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      tts.close();
-    } catch {
-      // ignore close errors
+      const audio = await synthesizeWithEdge(voice, safeText);
+      return new Response(new Uint8Array(audio), {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-TTS-Voice": voice,
+          "X-RateLimit-Limit": String(rate.limit),
+          "X-RateLimit-Remaining": String(rate.remaining),
+        },
+      });
+    } catch (err) {
+      lastErrorName = err instanceof Error ? err.name : "Error";
+      console.error(
+        `[intake/tts] attempt ${attempt} failed for voice=${voice}:`,
+        err instanceof Error ? err.message : lastErrorName,
+      );
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
     }
   }
+
+  return Response.json(
+    {
+      errorCode: "tts_unavailable",
+      errorType: lastErrorName,
+      fallbackToBrowser: true,
+      message: "Neural voice service unavailable. Falling back to browser speech.",
+    },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
+  );
 }

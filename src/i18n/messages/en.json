@@ -810,6 +810,9 @@
     "regenerateAria": "Regenerate reply",
     "locToolRequesting": "Asking your browser for approximate area permission...",
     "locToolGranted": "Current area saved to your draft (coordinates stay private and are never sent to AI).",
-    "locToolDenied": "Location permission was denied or unavailable. Please type your street, area, or nearby landmark."
+    "locToolDenied": "Location permission was denied or unavailable. Please type your street, area, or nearby landmark.",
+    "submitOptionBtn": "Submit",
+    "sttErrServerOff": "Local Whisper STT server is off (127.0.0.1:8001). Start stt-server or type your message.",
+    "ttsErrAllFailed": "Audio playback is unavailable in this browser."
   }
 }

@@ -14,6 +14,7 @@ export type VoiceErrorCode =
   | "too_large"
   | "empty_transcript"
   | "rate_limited"
+  | "stt_server_off"
   | "stt_unavailable";
 
 const WAVEFORM_BARS = 24;
@@ -252,7 +253,14 @@ export function useVoiceRecorder(onTranscript: (text: string) => void) {
             return;
           }
           if (!response.ok) {
-            setErrorCode("stt_unavailable");
+            let errCode: string | undefined;
+            try {
+              const errJson = (await response.json()) as { errorCode?: string };
+              errCode = errJson.errorCode;
+            } catch {
+              errCode = undefined;
+            }
+            setErrorCode(errCode === "stt_server_off" ? "stt_server_off" : "stt_unavailable");
             return;
           }
 

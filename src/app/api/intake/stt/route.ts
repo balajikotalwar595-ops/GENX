@@ -179,11 +179,27 @@ export async function POST(request: Request): Promise<Response> {
         },
       },
     );
-  } catch {
+  } catch (err) {
+    const causeCode =
+      err instanceof Error && err.cause && typeof err.cause === "object" && "code" in err.cause
+        ? String((err.cause as { code?: unknown }).code ?? "")
+        : "";
+    const isUnreachable =
+      causeCode === "ECONNREFUSED" ||
+      causeCode === "ENOTFOUND" ||
+      (err instanceof Error && /fetch failed|econnrefused/i.test(err.message));
+
+    console.error(
+      `[intake/stt] upstream error (${isUnreachable ? "server_off" : "request_failed"}):`,
+      err instanceof Error ? err.message : "UnknownError",
+    );
+
     return Response.json(
       {
-        errorCode: "stt_unavailable",
-        message: "Local Whisper STT server is unreachable. Start stt-server or type your message.",
+        errorCode: isUnreachable ? "stt_server_off" : "stt_unavailable",
+        message: isUnreachable
+          ? "Local Whisper STT server is off (127.0.0.1:8001). Start stt-server or type your message."
+          : "Speech-to-text request failed. Please try again or type your message.",
       },
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
