@@ -1375,7 +1375,7 @@ export default function AiIntakeAssistant({
               >
                 {/* Top row: Brand title + Search + Sidebar close icon */}
                 <div className="flex items-center justify-between gap-2 px-3.5 pb-2 pt-3.5">
-                  <p className="truncate pl-1 text-[16px] font-bold tracking-[-0.02em] text-[#0d0d0d] dark:text-[#ececf1]">
+                  <p className="truncate pl-1 font-serif text-[16px] font-bold tracking-[-0.02em] text-[#0d0d0d] dark:text-[#ececf1]">
                     NextCiv AI
                   </p>
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -1633,7 +1633,7 @@ export default function AiIntakeAssistant({
             {messages.length === 0 && !streaming && (
               <div className="space-y-4">
                 <div>
-                  <div className="max-w-[95%] text-sm leading-relaxed text-fg sm:max-w-[88%]">
+                  <div className="max-w-[95%] font-serif text-sm leading-relaxed text-fg sm:max-w-[88%]">
                     <p className="font-medium text-fg">{t("aiIntake.greeting")}</p>
                     <p className="mt-1 text-xs text-fg-secondary">{t("aiIntake.greetingHint")}</p>
                   </div>
@@ -1737,7 +1737,7 @@ export default function AiIntakeAssistant({
                 <div key={msg.id} className="flex flex-col items-start">
                   {/* Flat assistant reply text — no bubble or box */}
                   <div className="w-full max-w-[96%] text-sm leading-relaxed text-fg sm:max-w-[88%]">
-                    <p className="whitespace-pre-line">{msg.content}</p>
+                    <p className="whitespace-pre-line font-serif">{msg.content}</p>
 
                     {renderLocationStatus(msg.locationToolState)}
 
@@ -1830,7 +1830,7 @@ export default function AiIntakeAssistant({
               <div className="flex justify-start" aria-live="polite">
                 {streamingText ? (
                   <div className="max-w-[96%] text-sm leading-relaxed text-fg sm:max-w-[88%]">
-                    <p className="whitespace-pre-line">{streamingText}</p>
+                    <p className="whitespace-pre-line font-serif">{streamingText}</p>
                     <span className="mt-1.5 inline-flex items-center gap-1" aria-hidden="true">
                       <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-600 dark:bg-brand-400 [animation-delay:-0.3s]" />
                       <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-600 dark:bg-brand-400 [animation-delay:-0.15s]" />
@@ -2281,11 +2281,13 @@ export default function AiIntakeAssistant({
                     {isEditing ? (
                       renderInlineEditor(key)
                     ) : (
-                      <dd className="mt-1 wrap-break-word text-sm text-fg">
+                      <dd className="mt-1 wrap-break-word font-serif text-sm text-fg">
                         {value.trim() ? (
                           value
                         ) : (
-                          <span className="text-xs text-fg-muted">{t("common.notEnteredYet")}</span>
+                          <span className="font-sans text-xs text-fg-muted">
+                            {t("common.notEnteredYet")}
+                          </span>
                         )}
                       </dd>
                     )}
@@ -2362,7 +2364,7 @@ export default function AiIntakeAssistant({
       >
         <div className="space-y-4 text-sm text-fg-secondary">
           <div className="space-y-1.5 rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs">
-            <p className="font-semibold text-fg">
+            <p className="font-serif font-semibold text-fg">
               {draft.title.trim() || t("common.notEnteredYet")}
             </p>
             <p className="text-fg-muted">

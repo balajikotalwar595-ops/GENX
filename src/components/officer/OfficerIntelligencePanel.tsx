@@ -489,7 +489,7 @@ export default function OfficerIntelligencePanel({
 
         {agentSummary && (
           <div className="mt-3 rounded-xl border border-info-ring bg-info-soft p-3 text-xs text-info-text">
-            <p className="font-medium">{agentSummary}</p>
+            <p className="font-serif font-medium">{agentSummary}</p>
             {agentTraceId && (
               <p className="mt-1 font-mono text-[11px] opacity-80">traceId: {agentTraceId}</p>
             )}
@@ -505,7 +505,7 @@ export default function OfficerIntelligencePanel({
               >
                 <div className="min-w-0">
                   <span className="font-mono font-semibold text-fg">{res.toolName}</span>
-                  <span className="ml-2 text-fg-secondary">{res.summary}</span>
+                  <span className="ml-2 font-serif text-fg-secondary">{res.summary}</span>
                 </div>
                 <span
                   className={cn(
@@ -600,14 +600,14 @@ export default function OfficerIntelligencePanel({
               <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
                 {t("officerOps.aiSummaryLabel")}
               </p>
-              <p className="mt-1.5 text-sm leading-relaxed text-fg">{suggestion.summary}</p>
+              <p className="mt-1.5 font-serif text-sm leading-relaxed text-fg">{suggestion.summary}</p>
             </div>
 
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
                 {t("officerOps.aiStepsLabel")}
               </p>
-              <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-fg-secondary">
+              <ul className="mt-2 list-disc space-y-1.5 pl-5 font-serif text-sm text-fg-secondary">
                 {suggestion.suggestedSteps.map((step, idx) => (
                   <li key={`${idx}-${step.slice(0, 16)}`}>{step}</li>
                 ))}
@@ -615,8 +615,8 @@ export default function OfficerIntelligencePanel({
             </div>
 
             <div className="space-y-2 border-t border-border-subtle pt-3 text-xs">
-              <p className="text-fg-secondary">
-                <span className="font-semibold text-fg">{t("officerOps.aiEvidenceLabel")}: </span>
+              <p className="font-serif text-fg-secondary">
+                <span className="font-sans font-semibold text-fg">{t("officerOps.aiEvidenceLabel")}: </span>
                 {suggestion.evidenceNote}
               </p>
               <div className="flex flex-wrap items-center gap-2">

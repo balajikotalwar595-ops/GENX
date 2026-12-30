@@ -47,7 +47,7 @@ export default function RecentComplaints({
 
       {complaints.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
-          <p className="text-lg font-semibold text-fg">No complaints yet</p>
+          <p className="font-serif text-lg font-semibold text-fg">No complaints yet</p>
           <p className="max-w-sm text-xs text-fg-muted">
             Submit your first civic complaint to see live status updates and tracking here.
           </p>

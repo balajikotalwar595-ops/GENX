@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Noto_Serif_Devanagari } from "next/font/google";
 import type { ReactNode } from "react";
 import ThemeProvider from "@/components/theme/ThemeProvider";
 import LanguageProvider from "@/i18n/provider";
@@ -23,12 +24,19 @@ export const viewport: Viewport = {
   ],
 };
 
+const notoSerifDevanagari = Noto_Serif_Devanagari({
+  subsets: ["devanagari"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-devanagari-serif",
+  display: "swap",
+});
+
 // Runs synchronously before first paint to prevent a wrong-theme or wrong-language flash.
 const INIT_SCRIPT = `(function(){try{var r=document.documentElement;var t=localStorage.getItem("nextciv-theme");var p=(t==="light"||t==="dark")?t:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");r.classList.toggle("dark",p==="dark");r.setAttribute("data-theme",p);r.style.colorScheme=p;var l=localStorage.getItem("nextciv-locale");if(l==="hi"||l==="mr"){r.lang=l;r.setAttribute("data-locale",l);r.setAttribute("data-locale-pending","1");setTimeout(function(){r.removeAttribute("data-locale-pending")},1500);}else{r.lang="en";r.setAttribute("data-locale","en");}}catch(e){}})();`;
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className={notoSerifDevanagari.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: INIT_SCRIPT }} />
       </head>
