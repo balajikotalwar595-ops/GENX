@@ -22,8 +22,10 @@
   },
   "homepage": "https://github.com/balajikotalwar595-ops/Nextciv#readme",
   "dependencies": {
+    "@ai-sdk/google": "^4.0.150",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "ai": "^7.1.23",
     "dotenv": "^18.0.10",
     "firebase": "^13.5.1",
     "leaflet": "^1.9.4",
