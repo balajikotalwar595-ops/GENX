@@ -18,7 +18,9 @@ from typing import Optional
 
 import av
 import numpy as np
+# pyrefly: ignore[missing-import]
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+# pyrefly: ignore[missing-import]
 from fastapi.responses import JSONResponse, PlainTextResponse
 from faster_whisper import WhisperModel
 
@@ -239,6 +241,7 @@ async def transcribe_audio(
 
 
 if __name__ == "__main__":
+    # pyrefly: ignore[missing-import]
     import uvicorn
 
     uvicorn.run("app:app", host="127.0.0.1", port=8001, reload=False)
