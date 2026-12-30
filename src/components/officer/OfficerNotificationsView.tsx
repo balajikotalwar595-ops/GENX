@@ -35,27 +35,27 @@ type FilterTab = "all" | "urgent" | "review" | "update";
 
 const KIND_STYLE: Record<
   OfficerNotificationKind,
-  { Icon: LucideIcon; box: string; label: string }
+  { Icon: LucideIcon; box: string; labelKey: string }
 > = {
   critical: {
     Icon: AlertTriangle,
     box: "bg-danger-soft text-danger-text ring-danger-ring",
-    label: "Critical",
+    labelKey: "officerNotif.kindCritical",
   },
   overdue: {
     Icon: Clock,
     box: "bg-warning-soft text-warning-text ring-warning-ring",
-    label: "SLA Overdue",
+    labelKey: "officerNotif.kindOverdue",
   },
   review: {
     Icon: Bell,
     box: "bg-info-soft text-info-text ring-info-ring",
-    label: "Pending Review",
+    labelKey: "officerNotif.kindReview",
   },
   update: {
     Icon: CheckCircle2,
     box: "bg-accent-soft text-accent-text ring-accent-ring",
-    label: "Status Update",
+    labelKey: "officerNotif.kindUpdate",
   },
 };
 
@@ -175,10 +175,10 @@ export default function OfficerNotificationsView({
   };
 
   const tabs: Array<{ key: FilterTab; label: string; count: number }> = [
-    { key: "all", label: "All", count: counts.all },
-    { key: "urgent", label: "Urgent & SLA", count: counts.urgent },
-    { key: "review", label: "Pending Review", count: counts.review },
-    { key: "update", label: "Status Updates", count: counts.update },
+    { key: "all", label: t("officerNotif.tabAll"), count: counts.all },
+    { key: "urgent", label: t("officerNotif.tabUrgent"), count: counts.urgent },
+    { key: "review", label: t("officerNotif.tabReview"), count: counts.review },
+    { key: "update", label: t("officerNotif.tabUpdate"), count: counts.update },
   ];
 
   return (
@@ -188,7 +188,7 @@ export default function OfficerNotificationsView({
         <div
           className="flex flex-wrap items-center gap-1.5"
           role="tablist"
-          aria-label="Filter officer notifications"
+          aria-label={t("officerNotif.filterAria")}
         >
           {tabs.map((tab) => {
             const active = filter === tab.key;
@@ -231,7 +231,7 @@ export default function OfficerNotificationsView({
               className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
               aria-hidden="true"
             />
-            Refresh
+            {t("officerNotif.refreshBtn")}
           </button>
 
           {dismissedCount > 0 && (
@@ -241,7 +241,7 @@ export default function OfficerNotificationsView({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 text-xs font-medium text-info-text transition-colors hover:border-border-strong hover:bg-surface-elevated"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Restore ({dismissedCount})
+              {t("officerNotif.restoreBtn", { count: dismissedCount })}
             </button>
           )}
 
@@ -252,7 +252,7 @@ export default function OfficerNotificationsView({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 text-xs font-medium text-danger-text transition-colors hover:border-danger-ring hover:bg-danger-soft"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Clear All
+              {t("officerNotif.clearAllBtn")}
             </button>
           )}
         </div>
@@ -261,29 +261,29 @@ export default function OfficerNotificationsView({
       {/* List or empty state */}
       {visibleItems.length === 0 ? (
         <EmptyState
-          title="No notifications to show"
+          title={t("officerNotif.emptyTitle")}
           description={
             filter !== "all" && activeItems.length > 0
-              ? "No notifications match this filter. Try switching back to All."
+              ? t("officerNotif.emptyFilteredDesc")
               : dismissedCount > 0
-                ? "You have dismissed all current operational notifications."
-                : "New citizen complaints, critical alerts, and SLA escalations from PostgreSQL will appear here automatically."
+                ? t("officerNotif.emptyDismissedDesc")
+                : t("officerNotif.emptyDefaultDesc")
           }
           action={
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               {filter !== "all" && activeItems.length > 0 && (
                 <Button type="button" variant="secondary" onClick={() => setFilter("all")}>
-                  Show All ({activeItems.length})
+                  {t("officerNotif.showAllBtn", { count: activeItems.length })}
                 </Button>
               )}
               {dismissedCount > 0 && (
                 <Button type="button" variant="secondary" onClick={handleRestoreDismissed}>
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                  Restore Dismissed ({dismissedCount})
+                  {t("officerNotif.restoreDismissedBtn", { count: dismissedCount })}
                 </Button>
               )}
               <Button href="/officer/grievances" variant="primary">
-                Open Grievances Queue
+                {t("officerNotif.openQueueBtn")}
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
             </div>
@@ -318,7 +318,7 @@ export default function OfficerNotificationsView({
                       <p className="text-sm font-semibold text-fg">{item.title}</p>
                       {isFresh && (
                         <span className="rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-semibold text-white">
-                          New
+                          {t("officerNotif.newBadge")}
                         </span>
                       )}
                       <PriorityBadge priority={item.priority} />
@@ -343,7 +343,7 @@ export default function OfficerNotificationsView({
                       >
                         {item.grievanceId}
                       </Link>
-                      <span>{meta.label}</span>
+                      <span>{t(meta.labelKey)}</span>
                       <span>{item.ward}</span>
                       <span className="hidden sm:inline">{item.department}</span>
                       <time dateTime={item.date}>{formatDate(item.date, locale)}</time>
@@ -359,8 +359,8 @@ export default function OfficerNotificationsView({
                   <button
                     type="button"
                     onClick={() => handleDismiss(item.id)}
-                    aria-label={`Dismiss notification ${item.grievanceId}`}
-                    title="Dismiss notification"
+                    aria-label={t("officerNotif.dismissAria", { id: item.grievanceId })}
+                    title={t("officerNotif.dismissTitle")}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface text-fg-muted transition-colors hover:border-danger-ring hover:bg-danger-soft hover:text-danger-text"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

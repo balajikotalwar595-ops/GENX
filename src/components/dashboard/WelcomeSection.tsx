@@ -22,10 +22,14 @@ export default function WelcomeSection() {
             }
           >
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {user ? `Signed in · ${user.email}` : t("dashboard.welcomeBadge")}
+            {user
+              ? t("dashboard.signedInBadge", { email: user.email ?? "" })
+              : t("dashboard.welcomeBadge")}
           </span>
           <h2 className="mt-3 text-2xl font-bold tracking-tight text-fg sm:text-3xl">
-            {firstName ? `Welcome back, ${firstName}!` : t("dashboard.welcomeTitle")}
+            {firstName
+              ? t("dashboard.welcomeBackUser", { name: firstName })
+              : t("dashboard.welcomeTitle")}
           </h2>
           <p className="mt-1.5 text-sm leading-relaxed text-fg-secondary sm:text-base">
             {t("dashboard.welcomeDescription")}

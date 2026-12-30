@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
+import { useI18n } from "@/i18n/provider";
 
 interface LiveCameraCaptureDialogProps {
   open: boolean;
@@ -23,6 +24,7 @@ export default function LiveCameraCaptureDialog({
   onClose,
   onCapture,
 }: LiveCameraCaptureDialogProps) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const nativeInputRef = useRef<HTMLInputElement | null>(null);
@@ -57,9 +59,7 @@ export default function LiveCameraCaptureDialog({
       setCameraError(null);
 
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-        setCameraError(
-          "Live camera preview is not supported in this browser or requires HTTPS. Use device camera capture below.",
-        );
+        setCameraError(t("camera.errUnsupported"));
         return;
       }
 
@@ -76,7 +76,6 @@ export default function LiveCameraCaptureDialog({
             audio: false,
           });
         } catch {
-          // Fallback to any available webcam if ideal facingMode fails on desktop
           stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
 
@@ -88,19 +87,17 @@ export default function LiveCameraCaptureDialog({
       } catch (err) {
         const name = err instanceof Error ? err.name : "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-          setCameraError(
-            "Camera permission was denied. Please allow camera access in your browser address bar and try again.",
-          );
+          setCameraError(t("camera.errDenied"));
         } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-          setCameraError("No camera device was found on this system.");
+          setCameraError(t("camera.errNotFound"));
         } else {
-          setCameraError("Could not start camera. Make sure no other app is using it.");
+          setCameraError(t("camera.errStartFailed"));
         }
       } finally {
         setStarting(false);
       }
     },
-    [stopStream],
+    [stopStream, t],
   );
 
   useEffect(() => {
@@ -173,8 +170,8 @@ export default function LiveCameraCaptureDialog({
         clearCaptured();
         onClose();
       }}
-      title="Take Civic Evidence Photo"
-      description="Capture a live photo directly from your camera to attach and analyze with NEXTCIV AI."
+      title={t("camera.title")}
+      description={t("camera.description")}
     >
       <div className="space-y-4">
         <input
@@ -211,7 +208,7 @@ export default function LiveCameraCaptureDialog({
                 onClick={() => void startCamera(facingMode)}
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Retry Camera
+                {t("camera.retryBtn")}
               </Button>
               <Button
                 type="button"
@@ -220,7 +217,7 @@ export default function LiveCameraCaptureDialog({
                 onClick={() => nativeInputRef.current?.click()}
               >
                 <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                Open Device Camera
+                {t("camera.openDeviceBtn")}
               </Button>
             </div>
           </div>
@@ -230,7 +227,7 @@ export default function LiveCameraCaptureDialog({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={capturedUrl}
-                alt="Captured camera preview"
+                alt={t("camera.previewAlt")}
                 className="max-h-[360px] w-full object-contain"
               />
             </div>
@@ -238,11 +235,11 @@ export default function LiveCameraCaptureDialog({
             <div className="flex flex-wrap items-center justify-end gap-2.5">
               <Button type="button" variant="secondary" size="sm" onClick={handleRetake}>
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Retake
+                {t("camera.retakeBtn")}
               </Button>
               <Button type="button" variant="primary" size="sm" onClick={handleConfirmPhoto}>
                 <Check className="h-4 w-4" aria-hidden="true" />
-                Use Photo
+                {t("camera.usePhotoBtn")}
               </Button>
             </div>
           </div>
@@ -259,7 +256,7 @@ export default function LiveCameraCaptureDialog({
               {starting && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-xs font-medium text-white">
                   <LoaderCircle className="h-6 w-6 animate-spin" aria-hidden="true" />
-                  <span>Starting camera...</span>
+                  <span>{t("camera.starting")}</span>
                 </div>
               )}
             </div>
@@ -272,7 +269,7 @@ export default function LiveCameraCaptureDialog({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 text-xs font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg disabled:opacity-50"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Switch Camera
+                {t("camera.switchBtn")}
               </button>
 
               <div className="flex items-center gap-2">
@@ -285,7 +282,7 @@ export default function LiveCameraCaptureDialog({
                     onClose();
                   }}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </Button>
                 <Button
                   type="button"
@@ -295,7 +292,7 @@ export default function LiveCameraCaptureDialog({
                   onClick={handleCaptureFrame}
                 >
                   <Camera className="h-4 w-4" aria-hidden="true" />
-                  Capture Photo
+                  {t("camera.captureBtn")}
                 </Button>
               </div>
             </div>

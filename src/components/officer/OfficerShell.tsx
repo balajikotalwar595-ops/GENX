@@ -136,6 +136,12 @@ export default function OfficerShell({
 
   return (
     <div className="min-h-screen bg-app-bg text-fg">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        {t("common.skipToMain")}
+      </a>
       <OfficerSidebar
         items={resolvedNavItems}
         activeKey={activeKey}
@@ -154,7 +160,11 @@ export default function OfficerShell({
           incidents={liveIncidents}
           onMenuClick={() => setSidebarOpen(true)}
         />
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
+        >
           {children}
         </main>
         <footer className="border-t border-border-subtle bg-surface/70 px-4 py-4 text-center text-xs text-fg-muted sm:px-6 lg:px-8">

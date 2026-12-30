@@ -42,7 +42,7 @@
   --border-strong: #cbd5e1;
   --text-primary: #0f172a;
   --text-secondary: #334155;
-  --text-muted: #64748b;
+  --text-muted: #526071;
 
   /* Ocean Sky Blue accent surface */
   --accent-soft: #f0f9ff;
@@ -82,7 +82,7 @@
   --border-strong: #4b5263;
   --text-primary: #dce0e8;
   --text-secondary: #abb2bf;
-  --text-muted: #7f848e;
+  --text-muted: #9aa1ad;
 
   /* Light blue brand palette in dark mode (replaces green buttons & accents) */
   --color-brand-50: #eff8ff;
