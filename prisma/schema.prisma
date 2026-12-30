@@ -38,6 +38,11 @@ model Complaint {
   timeline         ComplaintTimeline[]
   policyState      ComplaintPolicyState?
   policyDecisions  ComplaintPolicyDecision[]
+  embedding        ComplaintEmbedding?
+  similarCases     ComplaintSimilarCase[]
+  duplicateSources DuplicateSuggestion[]     @relation("DuplicateSource")
+  duplicateTargets DuplicateSuggestion[]     @relation("DuplicateCandidate")
+  aiAuditLogs      AiAuditLog[]
 
   @@index([status])
   @@index([category])
@@ -214,6 +219,7 @@ model GrievanceHistory {
   dataOrigin            String
   embedding             Unsupported("vector(768)")?
   importedAt            DateTime                    @default(now())
+  similarMatches        ComplaintSimilarCase[]
 
   @@index([categoryId])
   @@index([departmentId])
@@ -246,6 +252,7 @@ model ComplaintPolicyState {
   missingOrInvalidFields    String[]      @default([])
   originalSubmittedAt       DateTime
   requiresHumanIntervention Boolean       @default(false)
+  reviewReason              String?
   lastEvaluatedAt           DateTime      @default(now())
   updatedAt                 DateTime      @updatedAt
   complaint                 Complaint     @relation(fields: [complaintId], references: [id], onDelete: Cascade)
@@ -311,4 +318,75 @@ model AiChatSession {
 
   @@index([userEmail])
   @@index([updatedAt])
+}
+
+model ComplaintEmbedding {
+  complaintId String                      @id
+  model       String
+  dimensions  Int                         @default(768)
+  embedding   Unsupported("vector(768)")
+  createdAt   DateTime                    @default(now())
+  complaint   Complaint                   @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@index([model])
+}
+
+model ComplaintSimilarCase {
+  id                 String           @id @default(cuid())
+  complaintId        String
+  rank               Int
+  historyGrievanceId String
+  categoryId         String
+  cosineDistance     Float
+  similarityScore    Float
+  masked             Boolean          @default(false)
+  model              String
+  createdAt          DateTime         @default(now())
+  complaint          Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  historyGrievance   GrievanceHistory @relation(fields: [historyGrievanceId], references: [grievanceId], onDelete: Restrict)
+
+  @@unique([complaintId, rank])
+  @@index([complaintId])
+  @@index([historyGrievanceId])
+}
+
+model DuplicateSuggestion {
+  id                   String    @id @default(cuid())
+  complaintId          String
+  candidateComplaintId String
+  similarityScore      Float
+  cosineDistance       Float
+  areaKey              String
+  timeWindowDays       Int
+  daysApart            Float
+  status               String    @default("SUGGESTED")
+  model                String
+  reason               String
+  createdAt            DateTime  @default(now())
+  complaint            Complaint @relation("DuplicateSource", fields: [complaintId], references: [id], onDelete: Cascade)
+  candidateComplaint   Complaint @relation("DuplicateCandidate", fields: [candidateComplaintId], references: [id], onDelete: Cascade)
+
+  @@unique([complaintId, candidateComplaintId])
+  @@index([complaintId])
+  @@index([candidateComplaintId])
+  @@index([status])
+}
+
+model AiAuditLog {
+  id            String     @id @default(cuid())
+  complaintId   String?
+  actor         String     @default("AI_SYSTEM")
+  action        String
+  model         String?
+  confidence    Float?
+  reasoning     String
+  policyVersion String?
+  traceId       String
+  metadataJson  Json?
+  createdAt     DateTime   @default(now())
+  complaint     Complaint? @relation(fields: [complaintId], references: [id], onDelete: SetNull)
+
+  @@index([complaintId, createdAt])
+  @@index([traceId])
+  @@index([actor, action])
 }

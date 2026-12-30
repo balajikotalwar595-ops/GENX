@@ -7,6 +7,7 @@ import {
   secureJson,
   stripControlChars,
 } from "@/backend/security/apiGuard";
+import { getComplaintIntelligenceForOfficer } from "@/backend/services/complaintIntelligenceService";
 import { updateOfficerGrievanceInDb } from "@/backend/services/officerService";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,32 @@ const patchOfficerSchema = z
 
 interface RouteContext {
   params: Promise<{ id: string }>;
+}
+
+/** Officer-only detail intelligence endpoint (policy state, similar cases, duplicate suggestions, relatedIds, audit logs). */
+export async function GET(request: NextRequest, context: RouteContext) {
+  const limited = checkRateLimit(request, "officer-get", 120, 60_000);
+  if (limited) return limited;
+
+  const { id } = await context.params;
+  const safeId = sanitizeRouteId(id);
+  if (!safeId) {
+    return secureJson({ error: "Invalid grievance ID format." }, 400);
+  }
+
+  try {
+    const intelligence = await getComplaintIntelligenceForOfficer(safeId);
+    if (!intelligence) {
+      return secureJson({ error: "Grievance not found" }, 404);
+    }
+    return secureJson(intelligence, 200);
+  } catch (error) {
+    console.error("GET /api/officer/grievances/[id] failed:", error);
+    return secureJson(
+      { error: "Failed to load grievance intelligence from PostgreSQL." },
+      500,
+    );
+  }
 }
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
