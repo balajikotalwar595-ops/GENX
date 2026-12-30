@@ -127,3 +127,38 @@ export const aiIntakeLlmOutputSchema = z.object({
 });
 
 export type AiIntakeLlmOutput = z.infer<typeof aiIntakeLlmOutputSchema>;
+
+export const intakeTtsRequestSchema = z
+  .object({
+    locale: intakeLocaleSchema,
+    text: z.string().trim().min(1).max(INTAKE_LIMITS.maxTtsChars),
+  })
+  .strict();
+
+export const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  "audio/webm",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/ogg",
+  "audio/opus",
+  "audio/flac",
+  "video/webm",
+]);
+
+export const ALLOWED_AUDIO_EXTENSIONS = new Set([
+  ".webm",
+  ".wav",
+  ".mp3",
+  ".mpeg",
+  ".mp4",
+  ".m4a",
+  ".ogg",
+  ".oga",
+  ".flac",
+]);

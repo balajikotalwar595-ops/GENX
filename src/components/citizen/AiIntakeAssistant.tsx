@@ -19,9 +19,14 @@ import {
   ShieldAlert,
   Sparkles,
   Square,
+  Volume2,
+  VolumeX,
+  X,
 } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
+import { useIntakeTts } from "./useIntakeTts";
+import { useVoiceRecorder, type VoiceErrorCode } from "./useVoiceRecorder";
 import {
   EMERGENCY_COPY,
   EMERGENCY_NUMBER,
@@ -119,6 +124,17 @@ const REASON_LABEL_KEY: Record<string, string> = {
   ai_unavailable: "aiIntake.reasonAiUnavailable",
 };
 
+const STT_ERROR_KEY: Record<VoiceErrorCode, string> = {
+  unsupported: "aiIntake.sttErrUnsupported",
+  insecure_context: "aiIntake.sttErrInsecureContext",
+  permission_denied: "aiIntake.sttErrPermissionDenied",
+  no_mic: "aiIntake.sttErrNoMic",
+  too_large: "aiIntake.sttErrTooLarge",
+  empty_transcript: "aiIntake.sttErrEmpty",
+  rate_limited: "aiIntake.sttErrRateLimited",
+  stt_unavailable: "aiIntake.sttErrUnavailable",
+};
+
 export default function AiIntakeAssistant({
   draft,
   manualFields,
@@ -153,11 +169,21 @@ export default function AiIntakeAssistant({
   const [editingField, setEditingField] = useState<IntakeFieldKey | null>(null);
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [startOverConfirmOpen, setStartOverConfirmOpen] = useState<boolean>(false);
+  const [transcriptNotice, setTranscriptNotice] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef<boolean>(false);
   const composingRef = useRef<boolean>(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endOfChatRef = useRef<HTMLDivElement>(null);
+
+  const tts = useIntakeTts();
+  const recorder = useVoiceRecorder((transcript) => {
+    setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+    setTranscriptNotice(true);
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 0);
+  });
 
   useEffect(() => {
     return () => {
@@ -212,6 +238,9 @@ export default function AiIntakeAssistant({
 
     setErrorMsg(null);
     setStoppedNotice(false);
+    setTranscriptNotice(false);
+    recorder.clearError();
+    tts.stop();
     setInput("");
 
     // Immediate offline/client-side 112 safety net (server also enforces deterministically).
@@ -321,6 +350,7 @@ export default function AiIntakeAssistant({
             }
             onApplyAiDraft(data.extractedDraft, event.policy, data.confidence);
             setStreamingText("");
+            void tts.play(assistantMsg.id, assistantMsg.content, locale, { manual: false });
           } else if (event.type === "error") {
             onPolicyChange(event.policy);
             setErrorMsg(t("aiIntake.errUnavailable"));
@@ -614,6 +644,28 @@ export default function AiIntakeAssistant({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={tts.toggleMute}
+                aria-label={tts.muted ? t("aiIntake.ttsUnmuteAria") : t("aiIntake.ttsMuteAria")}
+                aria-pressed={tts.muted}
+                title={tts.muted ? t("aiIntake.ttsUnmuteAria") : t("aiIntake.ttsMuteAria")}
+                className={cn(
+                  "inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+                  tts.muted
+                    ? "border-border-subtle bg-surface-elevated text-fg-muted hover:text-fg"
+                    : "border-accent-ring bg-accent-soft text-accent-text hover:opacity-90",
+                )}
+              >
+                {tts.muted ? (
+                  <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {tts.muted ? t("aiIntake.ttsMutedLabel") : t("aiIntake.ttsUnmutedLabel")}
+                </span>
+              </button>
               {archivedCount > 0 && (
                 <span className="inline-flex min-h-9 items-center rounded-full bg-surface-elevated px-2.5 text-[11px] font-medium text-fg-secondary">
                   {t("aiIntake.archivedCountBadge", { count: archivedCount })}
@@ -651,6 +703,43 @@ export default function AiIntakeAssistant({
                 <div className="max-w-[90%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
                   <p className="font-medium text-fg">{t("aiIntake.greeting")}</p>
                   <p className="mt-1 text-xs text-fg-secondary">{t("aiIntake.greetingHint")}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void tts.play(
+                          "greeting",
+                          `${t("aiIntake.greeting")} ${t("aiIntake.greetingHint")}`,
+                          locale,
+                          { manual: true },
+                        )
+                      }
+                      aria-label={
+                        tts.playingId === "greeting" || tts.loadingId === "greeting"
+                          ? t("aiIntake.ttsStopAria")
+                          : t("aiIntake.ttsPlayAria")
+                      }
+                      className="inline-flex h-7 items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 text-[11px] font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg"
+                    >
+                      {tts.loadingId === "greeting" ? (
+                        <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : tts.playingId === "greeting" ? (
+                        <Square className="h-2.5 w-2.5 fill-current text-danger-solid" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="h-3 w-3 text-accent-text" aria-hidden="true" />
+                      )}
+                      <span>
+                        {tts.playingId === "greeting" || tts.loadingId === "greeting"
+                          ? t("aiIntake.ttsStopAria")
+                          : t("aiIntake.ttsPlayAria")}
+                      </span>
+                    </button>
+                    {tts.playingId === "greeting" && tts.usedFallback && (
+                      <span className="text-[10px] text-fg-muted">
+                        {t("aiIntake.ttsBrowserFallback")}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div>
@@ -687,6 +776,38 @@ export default function AiIntakeAssistant({
                   )}
                 >
                   <p className="whitespace-pre-line">{msg.content}</p>
+                  {msg.role === "assistant" && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void tts.play(msg.id, msg.content, locale, { manual: true })}
+                        aria-label={
+                          tts.playingId === msg.id || tts.loadingId === msg.id
+                            ? t("aiIntake.ttsStopAria")
+                            : t("aiIntake.ttsPlayAria")
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 text-[11px] font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg"
+                      >
+                        {tts.loadingId === msg.id ? (
+                          <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : tts.playingId === msg.id ? (
+                          <Square className="h-2.5 w-2.5 fill-current text-danger-solid" aria-hidden="true" />
+                        ) : (
+                          <Volume2 className="h-3 w-3 text-accent-text" aria-hidden="true" />
+                        )}
+                        <span>
+                          {tts.playingId === msg.id || tts.loadingId === msg.id
+                            ? t("aiIntake.ttsStopAria")
+                            : t("aiIntake.ttsPlayAria")}
+                        </span>
+                      </button>
+                      {tts.playingId === msg.id && tts.usedFallback && (
+                        <span className="text-[10px] text-fg-muted">
+                          {t("aiIntake.ttsBrowserFallback")}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {msg.role === "user" && (
                     <div className="mt-1.5 flex justify-end">
                       <button
@@ -824,7 +945,67 @@ export default function AiIntakeAssistant({
 
           {/* Unified single rounded composer box (no resize handle, no double focus border) */}
           <form onSubmit={handleSubmit} className="border-t border-border-subtle p-3 sm:p-4">
+            {recorder.errorCode && (
+              <div
+                role="alert"
+                className="mb-2.5 flex items-start justify-between gap-2 rounded-xl border border-warning-ring bg-warning-soft px-3 py-2 text-xs text-warning-text"
+              >
+                <p className="leading-relaxed">{t(STT_ERROR_KEY[recorder.errorCode])}</p>
+                <button
+                  type="button"
+                  onClick={recorder.clearError}
+                  aria-label={t("aiIntake.transcriptDismissAria")}
+                  className="rounded p-0.5 hover:bg-black/5"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {recorder.status === "recording" && (
+              <div
+                aria-live="polite"
+                className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-danger-ring bg-danger-soft px-3 py-2 text-xs text-danger-text"
+              >
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-danger-solid" aria-hidden="true" />
+                  {t("aiIntake.micRecordingStatus", { seconds: recorder.secondsElapsed })}
+                </span>
+                <button
+                  type="button"
+                  onClick={recorder.cancelRecording}
+                  className="rounded-lg border border-danger-ring bg-surface px-2 py-0.5 font-medium text-danger-text hover:opacity-90"
+                >
+                  {t("aiIntake.micCancelBtn")}
+                </button>
+              </div>
+            )}
+
+            {recorder.status === "transcribing" && (
+              <div
+                aria-live="polite"
+                className="mb-2.5 flex items-center gap-2 rounded-xl border border-info-ring bg-info-soft px-3 py-2 text-xs text-info-text"
+              >
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>{t("aiIntake.micTranscribing")}</span>
+              </div>
+            )}
+
             <div className="overflow-hidden rounded-2xl border border-border-subtle bg-surface-elevated transition-colors focus-within:border-brand-500 focus-within:bg-surface focus-within:ring-2 focus-within:ring-brand-500/20">
+              {transcriptNotice && (
+                <div className="flex items-center justify-between gap-2 border-b border-border-subtle/70 bg-accent-soft/60 px-3.5 py-1.5 text-[11px] font-medium text-accent-text">
+                  <span>{t("aiIntake.transcriptNotice")}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTranscriptNotice(false)}
+                    aria-label={t("aiIntake.transcriptDismissAria")}
+                    className="rounded p-0.5 hover:bg-black/5"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
               <label htmlFor="ai-intake-input" className="sr-only">
                 {t("aiIntake.inputPlaceholder")}
               </label>
@@ -834,7 +1015,7 @@ export default function AiIntakeAssistant({
                 rows={1}
                 value={input}
                 maxLength={1500}
-                disabled={streaming}
+                disabled={streaming || recorder.status === "transcribing"}
                 onChange={(e) => setInput(e.target.value)}
                 onCompositionStart={() => {
                   composingRef.current = true;
@@ -877,12 +1058,40 @@ export default function AiIntakeAssistant({
                   </button>
                   <button
                     type="button"
-                    disabled
-                    aria-label={t("aiIntake.micComingSoon")}
-                    title={t("aiIntake.micComingSoon")}
-                    className="flex h-9 w-9 shrink-0 cursor-not-allowed items-center justify-center rounded-full text-fg-muted/60 transition-colors"
+                    disabled={streaming || recorder.status === "transcribing"}
+                    onClick={() => {
+                      if (recorder.status === "recording") {
+                        recorder.stopRecording();
+                      } else {
+                        tts.stop();
+                        void recorder.startRecording(locale);
+                      }
+                    }}
+                    aria-label={
+                      recorder.status === "recording"
+                        ? t("aiIntake.micStopAria")
+                        : t("aiIntake.micStartAria")
+                    }
+                    aria-pressed={recorder.status === "recording"}
+                    title={
+                      recorder.status === "recording"
+                        ? t("aiIntake.micStopAria")
+                        : t("aiIntake.micStartAria")
+                    }
+                    className={cn(
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50",
+                      recorder.status === "recording"
+                        ? "bg-danger-solid text-white ring-2 ring-danger-ring"
+                        : "text-fg-secondary hover:bg-surface-subtle hover:text-fg",
+                    )}
                   >
-                    <Mic className="h-4 w-4" aria-hidden="true" />
+                    {recorder.status === "transcribing" ? (
+                      <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : recorder.status === "recording" ? (
+                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Mic className="h-4 w-4" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
 
@@ -1028,6 +1237,10 @@ export default function AiIntakeAssistant({
                 setStartOverConfirmOpen(false);
                 setErrorMsg(null);
                 setStoppedNotice(false);
+                setTranscriptNotice(false);
+                recorder.cancelRecording();
+                recorder.clearError();
+                tts.stop();
                 setInput("");
                 onStartOver();
               }}

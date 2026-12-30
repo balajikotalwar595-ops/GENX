@@ -26,7 +26,21 @@ export const INTAKE_LIMITS = {
   maxQuickReplies: 4,
   rateLimitWindowSeconds: 60,
   rateLimitChatMaxRequests: 20,
+  rateLimitSttMaxRequests: 15,
+  rateLimitTtsMaxRequests: 30,
+  maxAudioBytes: 5 * 1024 * 1024, // 5 MB
+  maxAudioSeconds: 60,
+  maxTtsChars: 600,
 } as const;
+
+export const DEFAULT_WHISPER_BASE_URL = "http://127.0.0.1:8001/v1";
+export const DEFAULT_WHISPER_MODEL = "small";
+
+export const EDGE_TTS_VOICES: Record<Locale, string> = {
+  en: "en-IN-NeerjaNeural",
+  hi: "hi-IN-SwaraNeural",
+  mr: "mr-IN-AarohiNeural",
+};
 
 export const EMERGENCY_COPY: Record<Locale, string> = {
   en: "This sounds like an emergency. Please call 112 immediately for urgent help. Your report is flagged for human review.",

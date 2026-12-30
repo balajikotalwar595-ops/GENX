@@ -1,0 +1,135 @@
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
+import { EDGE_TTS_VOICES, INTAKE_LIMITS } from "@/backend/config/temporaryIntakePolicy";
+import { checkRateLimit, getClientIp } from "@/backend/security/rateLimit";
+import { intakeTtsRequestSchema } from "@/backend/validators/intake";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+function escapeXml(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const clientIp = getClientIp(request);
+  const rate = checkRateLimit("intake-tts", clientIp, {
+    maxRequests: INTAKE_LIMITS.rateLimitTtsMaxRequests,
+  });
+
+  if (!rate.allowed) {
+    return Response.json(
+      {
+        errorCode: "rate_limited",
+        fallbackToBrowser: true,
+        message: "Too many audio requests. Falling back to browser speech.",
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rate.retryAfterSeconds),
+          "X-RateLimit-Limit": String(rate.limit),
+          "X-RateLimit-Remaining": "0",
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+
+  // TODO: Replace placeholder with verified Firebase Admin ID token / session check.
+  await resolveOptionalAuth(request);
+
+  let rawBody: string;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return Response.json(
+      { errorCode: "invalid_request", fallbackToBrowser: true, message: "Invalid request body." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  if (Buffer.byteLength(rawBody, "utf8") > 4096) {
+    return Response.json(
+      { errorCode: "invalid_request", fallbackToBrowser: true, message: "Text payload too large." },
+      { status: 413, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawBody);
+  } catch {
+    return Response.json(
+      { errorCode: "invalid_request", fallbackToBrowser: true, message: "Invalid JSON payload." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const validated = intakeTtsRequestSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    return Response.json(
+      { errorCode: "invalid_request", fallbackToBrowser: true, message: "Invalid TTS input." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const { locale, text } = validated.data;
+  // Strictly derive voice from locale allowlist — never accept arbitrary voice names from client.
+  const voice = EDGE_TTS_VOICES[locale];
+  const safeText = escapeXml(text.trim());
+
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 8000,
+    synthesisTimeoutMs: 15000,
+    enableLogger: false,
+  });
+
+  try {
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(safeText);
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of audioStream) {
+      if (Buffer.isBuffer(chunk)) chunks.push(chunk);
+      else if (chunk instanceof Uint8Array) chunks.push(Buffer.from(chunk));
+    }
+
+    const audio = Buffer.concat(chunks);
+    if (audio.length === 0) {
+      throw new Error("Empty audio buffer");
+    }
+
+    return new Response(audio, {
+      status: 200,
+      headers: {
+        "Content-Type": "audio/mpeg",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-TTS-Voice": voice,
+        "X-RateLimit-Limit": String(rate.limit),
+        "X-RateLimit-Remaining": String(rate.remaining),
+      },
+    });
+  } catch {
+    return Response.json(
+      {
+        errorCode: "tts_unavailable",
+        fallbackToBrowser: true,
+        message: "Neural voice service unavailable. Use browser speech fallback.",
+      },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
