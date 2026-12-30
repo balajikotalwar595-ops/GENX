@@ -71,20 +71,20 @@ export const intakeChatRequestSchema = z
 export type IntakeChatRequest = z.infer<typeof intakeChatRequestSchema>;
 
 /**
- * Structured output schema returned by Gemini via Vercel AI SDK.
- * Notice: NO `status`, `rejected`, or `closed` field exists — AI can never
- * reject or close a complaint by construction AND by server policy gate.
+ * Permissive wire schema sent to Gemini via Vercel AI SDK `Output.object()`.
+ * Gemini's structured output enforces types/enums/required keys, NOT `maxLength`
+ * or `maxItems`. Keeping length/item clamping in `normalizeAiIntakeLlmOutput`
+ * prevents transient `AI_NoObjectGeneratedError` failures when the model writes
+ * a slightly longer `reasoningSummary`, `quickReplies` item, or `skippedSteps`.
  */
-export const aiIntakeLlmOutputSchema = z.object({
+export const aiIntakeLlmRawOutputSchema = z.object({
   assistantMessage: z
     .string()
-    .max(500)
     .describe(
       "Short, polite, empathetic acknowledgment in the target language (simple everyday Marathi for mr). Max 2 short sentences.",
     ),
   nextQuestion: z
     .string()
-    .max(300)
     .nullable()
     .describe(
       "Exactly ONE concise follow-up question for the most important missing detail, or null when readyForDraft is true.",
@@ -93,31 +93,29 @@ export const aiIntakeLlmOutputSchema = z.object({
     "Current intake step: issue, duration, location, impact, or review when readyForDraft is true.",
   ),
   skippedSteps: z
-    .array(z.enum(["duration", "impact"]))
-    .max(2)
-    .describe("Steps intentionally skipped because they are irrelevant to this complaint."),
+    .array(z.string())
+    .describe(
+      'Steps intentionally skipped because they are irrelevant to this complaint. Use only "duration" or "impact".',
+    ),
   quickReplies: z
-    .array(z.string().max(60))
-    .max(INTAKE_LIMITS.maxQuickReplies)
+    .array(z.string())
     .describe("Up to 4 short, tappable quick-reply chips matching nextQuestion. Empty when readyForDraft is true."),
   readyForDraft: z
     .boolean()
     .describe("True once the issue and approximate location are clear, or when no more questions are needed."),
   extractedDraft: z.object({
-    title: z.string().max(160).nullable(),
+    title: z.string().nullable(),
     category: intakeCategorySchema.nullable(),
     priority: intakePrioritySchema.nullable(),
-    description: z.string().max(2000).nullable(),
-    ward: z.string().max(120).nullable(),
-    location: z.string().max(240).nullable(),
-    landmark: z.string().max(200).nullable(),
-    duration: z.string().max(200).nullable(),
-    impact: z.string().max(400).nullable(),
+    description: z.string().nullable(),
+    ward: z.string().nullable(),
+    location: z.string().nullable(),
+    landmark: z.string().nullable(),
+    duration: z.string().nullable(),
+    impact: z.string().nullable(),
   }),
   confidence: z
     .number()
-    .min(0)
-    .max(1)
     .describe("Self-assessed extraction confidence from 0 (uncertain) to 1 (clear and complete)."),
   suggestedSensitivity: z
     .boolean()
@@ -129,16 +127,96 @@ export const aiIntakeLlmOutputSchema = z.object({
     ),
   requestLocationReason: z
     .string()
-    .max(160)
     .nullable()
     .describe("Short plain-language reason why approximate location is needed, or null."),
   reasoningSummary: z
     .string()
-    .max(240)
     .describe("Brief factual summary of why the category/priority was chosen or why human review may help."),
 });
 
+export type AiIntakeLlmRawOutput = z.infer<typeof aiIntakeLlmRawOutputSchema>;
+
+/**
+ * Strict normalized output schema enforced server-side before responding to the client.
+ * Notice: NO `status`, `rejected`, or `closed` field exists — AI can never
+ * reject or close a complaint by construction AND by server policy gate.
+ */
+export const aiIntakeLlmOutputSchema = z.object({
+  assistantMessage: z.string().max(500),
+  nextQuestion: z.string().max(300).nullable(),
+  activeStep: intakeStepSchema,
+  skippedSteps: z.array(z.enum(["duration", "impact"])).max(2),
+  quickReplies: z.array(z.string().max(60)).max(INTAKE_LIMITS.maxQuickReplies),
+  readyForDraft: z.boolean(),
+  extractedDraft: z.object({
+    title: z.string().max(160).nullable(),
+    category: intakeCategorySchema.nullable(),
+    priority: intakePrioritySchema.nullable(),
+    description: z.string().max(2000).nullable(),
+    ward: z.string().max(120).nullable(),
+    location: z.string().max(240).nullable(),
+    landmark: z.string().max(200).nullable(),
+    duration: z.string().max(200).nullable(),
+    impact: z.string().max(400).nullable(),
+  }),
+  confidence: z.number().min(0).max(1),
+  suggestedSensitivity: z.boolean(),
+  requestLocation: z.boolean(),
+  requestLocationReason: z.string().max(160).nullable(),
+  reasoningSummary: z.string().max(240),
+});
+
 export type AiIntakeLlmOutput = z.infer<typeof aiIntakeLlmOutputSchema>;
+
+function clampNullable(value: string | null | undefined, maxLen: number): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : null;
+}
+
+export function normalizeAiIntakeLlmOutput(raw: AiIntakeLlmRawOutput): AiIntakeLlmOutput {
+  const skippedSteps = Array.from(
+    new Set(
+      (raw.skippedSteps ?? []).filter(
+        (step): step is "duration" | "impact" => step === "duration" || step === "impact",
+      ),
+    ),
+  ).slice(0, 2);
+
+  const quickReplies = (raw.quickReplies ?? [])
+    .map((item) => (typeof item === "string" ? item.trim().slice(0, 60) : ""))
+    .filter(Boolean)
+    .slice(0, INTAKE_LIMITS.maxQuickReplies);
+
+  const safeConfidence = Number.isFinite(raw.confidence)
+    ? Math.min(1, Math.max(0, raw.confidence))
+    : 0.5;
+
+  return {
+    assistantMessage: (raw.assistantMessage ?? "").trim().slice(0, 500),
+    nextQuestion: clampNullable(raw.nextQuestion, 300),
+    activeStep: raw.activeStep,
+    skippedSteps,
+    quickReplies,
+    readyForDraft: Boolean(raw.readyForDraft),
+    extractedDraft: {
+      title: clampNullable(raw.extractedDraft?.title, 160),
+      category: raw.extractedDraft?.category ?? null,
+      priority: raw.extractedDraft?.priority ?? null,
+      description: clampNullable(raw.extractedDraft?.description, 2000),
+      ward: clampNullable(raw.extractedDraft?.ward, 120),
+      location: clampNullable(raw.extractedDraft?.location, 240),
+      landmark: clampNullable(raw.extractedDraft?.landmark, 200),
+      duration: clampNullable(raw.extractedDraft?.duration, 200),
+      impact: clampNullable(raw.extractedDraft?.impact, 400),
+    },
+    confidence: safeConfidence,
+    suggestedSensitivity: Boolean(raw.suggestedSensitivity),
+    requestLocation: Boolean(raw.requestLocation),
+    requestLocationReason: clampNullable(raw.requestLocationReason, 160),
+    reasoningSummary: (raw.reasoningSummary ?? "").trim().slice(0, 240),
+  };
+}
 
 export const intakeTtsRequestSchema = z
   .object({

@@ -291,3 +291,24 @@ model ComplaintPolicyDecision {
   @@index([policyVersion])
   @@index([triggerEvent])
 }
+
+model AiChatSession {
+  id               String   @id
+  title            String
+  userUid          String?
+  userEmail        String?
+  messagesJson     Json
+  draftJson        Json
+  manualFieldsJson Json
+  activeStep       String   @default("issue")
+  skippedStepsJson Json
+  questionCount    Int      @default(0)
+  draftReady       Boolean  @default(false)
+  policyJson       Json?
+  confidence       Float?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userEmail])
+  @@index([updatedAt])
+}

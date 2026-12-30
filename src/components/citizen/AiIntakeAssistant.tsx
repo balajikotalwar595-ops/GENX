@@ -6,23 +6,34 @@ import {
   ArrowUp,
   Check,
   CheckCircle2,
-  Edit3,
+  Copy,
   FileEdit,
   FileText,
   LoaderCircle,
+  LocateFixed,
   Lock,
   MapPin,
+  Menu,
+  MessageSquare,
   Mic,
+  PanelLeft,
+  Pencil,
   PhoneCall,
   Plus,
+  RefreshCw,
+  Search,
   ShieldAlert,
   Sparkles,
   Square,
+  SquarePen,
+  Trash2,
   X,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import type { GeoCoordinates } from "@/components/ui/CurrentLocationInput";
+import type { LocalArchivedChat } from "./ComplaintIntakeShell";
 import type { SelectedEvidenceFile } from "./SubmitComplaintForm";
 import AiMessageActions from "./AiMessageActions";
 import { useIntakeTts } from "./useIntakeTts";
@@ -30,14 +41,26 @@ import { useVoiceRecorder, type VoiceErrorCode } from "./useVoiceRecorder";
 import {
   EMERGENCY_COPY,
   EMERGENCY_NUMBER,
+  INTAKE_LIMITS,
   MAX_AI_QUESTIONS,
   detectEmergencyKindsFromText,
 } from "@/backend/config/temporaryIntakePolicy";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
 import type { Locale } from "@/i18n/config";
 import { useI18n } from "@/i18n/provider";
+import { createComplaintViaApi, getTicketCode } from "@/lib/complaintStore";
 import { cn, formatFileSize } from "@/lib/format";
-import type { ComplaintCategory, ComplaintPriority } from "@/types/dashboard";
+import {
+  detectCurrentLocationAdvanced,
+  queryGeolocationPermission,
+  WARD_COORDINATES,
+} from "@/lib/locationAuto";
+import type {
+  ComplaintCategory,
+  ComplaintDetail,
+  ComplaintPriority,
+  EvidencePreview,
+} from "@/types/dashboard";
 import type {
   IntakeChatMessage,
   IntakeDraft,
@@ -102,6 +125,12 @@ interface AiIntakeAssistantProps {
   onSwitchToManual: () => void;
   onStartOver: () => void;
   archivedCount: number;
+  chatSessions?: LocalArchivedChat[];
+  activeSessionId?: string;
+  loadingHistory?: boolean;
+  onSelectSession?: (session: LocalArchivedChat) => void;
+  onRenameSession?: (id: string, nextTitle: string) => void | Promise<void>;
+  onDeleteSession?: (id: string) => void | Promise<void>;
 }
 
 function makeMessageId(): string {
@@ -109,17 +138,17 @@ function makeMessageId(): string {
 }
 
 function sanitizeDraftForRequest(draft: IntakeDraft): PartialIntakeDraft {
-  // Strictly sends ONLY non-PII complaint fields (never name, email, phone, or GPS coords).
+  // Strictly sends ONLY non-PII complaint fields clamped to server schema bounds (never name, email, phone, or GPS coords).
   const out: PartialIntakeDraft = {};
-  if (draft.title.trim()) out.title = draft.title.trim();
+  if (draft.title.trim()) out.title = draft.title.trim().slice(0, 160);
   if (draft.category) out.category = draft.category;
   if (draft.priority) out.priority = draft.priority;
-  if (draft.description.trim()) out.description = draft.description.trim();
-  if (draft.ward.trim()) out.ward = draft.ward.trim();
-  if (draft.location.trim()) out.location = draft.location.trim();
-  if (draft.landmark.trim()) out.landmark = draft.landmark.trim();
-  if (draft.duration.trim()) out.duration = draft.duration.trim();
-  if (draft.impact.trim()) out.impact = draft.impact.trim();
+  if (draft.description.trim()) out.description = draft.description.trim().slice(0, 5000);
+  if (draft.ward.trim()) out.ward = draft.ward.trim().slice(0, 120);
+  if (draft.location.trim()) out.location = draft.location.trim().slice(0, 240);
+  if (draft.landmark.trim()) out.landmark = draft.landmark.trim().slice(0, 200);
+  if (draft.duration.trim()) out.duration = draft.duration.trim().slice(0, 200);
+  if (draft.impact.trim()) out.impact = draft.impact.trim().slice(0, 400);
   return out;
 }
 
@@ -200,8 +229,15 @@ export default function AiIntakeAssistant({
   onSwitchToManual,
   onStartOver,
   archivedCount,
+  chatSessions = [],
+  activeSessionId,
+  loadingHistory = false,
+  onSelectSession,
+  onRenameSession,
+  onDeleteSession,
 }: AiIntakeAssistantProps) {
   const { locale: siteLocale, t, tCategory, tPriority } = useI18n();
+  const { user } = useAuth();
   const [chatLocale, setChatLocale] = useState<Locale>(siteLocale);
   const [localeOverridden, setLocaleOverridden] = useState<boolean>(false);
 
@@ -216,7 +252,53 @@ export default function AiIntakeAssistant({
   const [transcriptNotice, setTranscriptNotice] = useState<boolean>(false);
   const [draftSelections, setDraftSelections] = useState<Record<string, string>>({});
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+  const [copiedUserMsgId, setCopiedUserMsgId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
+  const [historyWidth, setHistoryWidth] = useState<number>(288);
+  const [resizingHistory, setResizingHistory] = useState<boolean>(false);
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState<string>("");
+  const [historySearchOpen, setHistorySearchOpen] = useState<boolean>(false);
+  const [historyQuery, setHistoryQuery] = useState<string>("");
+  const [autoLocState, setAutoLocState] = useState<"idle" | "detecting" | "ready" | "denied">("idle");
+  const [aiSubmitting, setAiSubmitting] = useState<boolean>(false);
+  const [aiSubmitError, setAiSubmitError] = useState<string | null>(null);
+  const [aiSubmittedRecord, setAiSubmittedRecord] = useState<ComplaintDetail | null>(null);
+  const [copiedAiTicket, setCopiedAiTicket] = useState<boolean>(false);
+  const aiAutoLocTriggeredRef = useRef<boolean>(false);
+  const chatSectionRef = useRef<HTMLElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const startResizingHistory = (event: React.PointerEvent<HTMLDivElement>): void => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = historyWidth;
+    const containerWidth = chatSectionRef.current?.getBoundingClientRect().width ?? 640;
+    const maxWidth = Math.max(240, Math.min(520, Math.floor(containerWidth * 0.85)));
+    setResizingHistory(true);
+
+    const onPointerMove = (moveEvent: PointerEvent): void => {
+      const next = Math.min(maxWidth, Math.max(220, startWidth + (moveEvent.clientX - startX)));
+      setHistoryWidth(next);
+    };
+    const onPointerUp = (): void => {
+      setResizingHistory(false);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  };
+
+  const commitSessionRename = (sessionId: string): void => {
+    const cleaned = renameDraft.trim();
+    if (cleaned) {
+      void onRenameSession?.(sessionId, cleaned);
+    }
+    setRenamingSessionId(null);
+    setRenameDraft("");
+  };
 
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef<boolean>(false);
@@ -286,48 +368,196 @@ export default function AiIntakeAssistant({
     onMessagesChange(next);
   };
 
+  const triggerSmartAutoLocation = async (options?: {
+    assistantMsgId?: string;
+    force?: boolean;
+    respectManualLocation?: boolean;
+  }): Promise<GeoCoordinates | null> => {
+    const force = Boolean(options?.force);
+    const respectManual = options?.respectManualLocation ?? true;
+
+    if (!force && geoCoords) {
+      setAutoLocState("ready");
+      return geoCoords;
+    }
+
+    if (options?.assistantMsgId) {
+      updateAssistantMessage(options.assistantMsgId, { locationToolState: "requesting" });
+    }
+    setAutoLocState("detecting");
+
+    const result = await detectCurrentLocationAdvanced();
+
+    if (!result.ok) {
+      setAutoLocState(result.reason === "denied" ? "denied" : "idle");
+      if (options?.assistantMsgId) {
+        updateAssistantMessage(options.assistantMsgId, {
+          locationToolState:
+            result.reason === "unsupported" || result.reason === "insecure"
+              ? "unavailable"
+              : "denied",
+        });
+      }
+      return null;
+    }
+
+    onGeoCoordsChange(result.coordinates);
+    setAutoLocState("ready");
+
+    if (force || (!respectManual && !draft.location.trim()) || (!manualFields.location && !draft.location.trim())) {
+      onManualFieldChange("location", result.address);
+    }
+    if (result.landmark && (force || (!manualFields.landmark && !draft.landmark.trim()))) {
+      onManualFieldChange("landmark", result.landmark);
+    }
+    if (result.nearestWard && (force || !manualFields.ward)) {
+      onManualFieldChange("ward", result.nearestWard);
+    }
+
+    if (options?.assistantMsgId) {
+      updateAssistantMessage(options.assistantMsgId, { locationToolState: "granted" });
+    }
+    return result.coordinates;
+  };
+
+  // Auto-trigger smart GPS + reverse-geocoding seamlessly when AI intake starts or progresses.
+  useEffect(() => {
+    if (geoCoords) {
+      setAutoLocState("ready");
+      return;
+    }
+    const shouldTrigger =
+      messages.length > 0 ||
+      activeStep === "location" ||
+      activeStep === "review" ||
+      draftReady;
+    if (!shouldTrigger || aiAutoLocTriggeredRef.current) return;
+    aiAutoLocTriggeredRef.current = true;
+
+    void (async () => {
+      const perm = await queryGeolocationPermission();
+      if (perm === "denied") {
+        setAutoLocState("denied");
+        return;
+      }
+      await triggerSmartAutoLocation({ force: false, respectManualLocation: true });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages.length, activeStep, draftReady, geoCoords]);
+
   const handleRequestLocationTool = (assistantMsgId: string, snapshotDraft: IntakeDraft, snapshotManual: ManualFieldsMap) => {
-    if (geoCoords || snapshotDraft.location.trim()) return;
+    if (geoCoords && snapshotDraft.location.trim()) return;
+    void triggerSmartAutoLocation({
+      assistantMsgId,
+      force: false,
+      respectManualLocation: Boolean(snapshotManual.location),
+    });
+  };
 
-    const isLocalOrSecure =
-      typeof window !== "undefined" &&
-      (window.isSecureContext ||
-        window.location.hostname === "localhost" ||
-        window.location.hostname === "127.0.0.1" ||
-        window.location.hostname === "[::1]");
+  const handleDirectAiSubmit = async (): Promise<void> => {
+    setAiSubmitError(null);
+    const userMessagesText = messages
+      .filter((m) => m.role === "user" && !m.hiddenFromUi)
+      .map((m) => m.content.trim())
+      .filter(Boolean)
+      .join(" ");
 
-    if (!isLocalOrSecure || typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      updateAssistantMessage(assistantMsgId, { locationToolState: "unavailable" });
+    const titleVal = (draft.title.trim() || userMessagesText.slice(0, 120)).trim();
+    if (titleVal.length < 5) {
+      setAiSubmitError("Please describe your issue first (at least 5 characters) before submitting.");
       return;
     }
 
-    updateAssistantMessage(assistantMsgId, { locationToolState: "requesting" });
+    const categoryVal: ComplaintCategory =
+      (draft.category as ComplaintCategory) || "Roads & Infrastructure";
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        // Store exact coordinates strictly in client-side state (NEVER sent to LLM).
-        onGeoCoordsChange({
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracyMeters: Number.isFinite(position.coords.accuracy)
-            ? Math.round(position.coords.accuracy)
-            : undefined,
-        });
-        // Fill location label cleanly only if not manually typed yet.
-        if (!snapshotManual.location && !snapshotDraft.location.trim()) {
-          onManualFieldChange("location", DETECTED_LOCATION_PLACEHOLDER[chatLocale]);
+    // Auto-build detailed description from AI draft + citizen conversation so Officer page always gets full details.
+    const rawDesc = draft.description.trim() || userMessagesText || titleVal;
+    const descParts = [
+      rawDesc,
+      draft.duration.trim() ? `Duration: ${draft.duration.trim()}.` : "",
+      draft.impact.trim() ? `Impact: ${draft.impact.trim()}.` : "",
+    ].filter(Boolean);
+    let descVal = descParts.join(" ").trim();
+    if (descVal.length < 20) {
+      descVal = `Citizen reported via NextCiv AI Assistant: ${descVal}`;
+    }
+
+    setAiSubmitting(true);
+    try {
+      // Auto-trigger live GPS right before AI complaint submission if not already captured.
+      let finalCoords = geoCoords;
+      let finalLocation = draft.location.trim();
+      let finalLandmark = draft.landmark.trim();
+      let finalWard = draft.ward || WARD_OPTIONS[4];
+
+      if (!finalCoords) {
+        const perm = await queryGeolocationPermission();
+        if (perm !== "denied") {
+          const live = await detectCurrentLocationAdvanced();
+          if (live.ok) {
+            finalCoords = live.coordinates;
+            onGeoCoordsChange(live.coordinates);
+            setAutoLocState("ready");
+            if (!finalLocation) {
+              finalLocation = live.address;
+              onManualFieldChange("location", live.address);
+            }
+            if (!finalLandmark && live.landmark) {
+              finalLandmark = live.landmark;
+              onManualFieldChange("landmark", live.landmark);
+            }
+            if (live.nearestWard) {
+              finalWard = live.nearestWard;
+            } else if (live.area) {
+              finalWard = live.area;
+            }
+          }
         }
-        updateAssistantMessage(assistantMsgId, { locationToolState: "granted" });
-      },
-      () => {
-        updateAssistantMessage(assistantMsgId, { locationToolState: "denied" });
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      },
-    );
+      }
+
+      if (finalLocation.length < 4) {
+        setAiSubmitError(
+          "Location is required. Click 'Use Current Location' or edit Location in Draft Preview.",
+        );
+        return;
+      }
+
+      const fallbackCoords = WARD_COORDINATES[finalWard] ?? { lat: 19.076, lng: 72.8777 };
+      const coordsToSave = finalCoords ?? fallbackCoords;
+      const evidence: EvidencePreview[] = files.map((file) => ({
+        id: file.id,
+        fileName: file.name,
+        kind: file.type.startsWith("image/") ? "Photo" : "Document",
+        sizeLabel: formatFileSize(file.size),
+        note: "Attached during NextCiv AI complaint submission.",
+      }));
+
+      const saved = await createComplaintViaApi({
+        title: titleVal,
+        category: categoryVal,
+        priority: draft.priority,
+        description: descVal,
+        ward: finalWard,
+        location: finalLocation,
+        landmark: finalLandmark,
+        coordinates: { lat: coordsToSave.lat, lng: coordsToSave.lng },
+        evidence,
+        submittedByUid: user?.uid ?? undefined,
+        submittedByName: user?.displayName ?? undefined,
+        submittedByEmail: user?.email ?? undefined,
+      });
+
+      setConfirmOpen(false);
+      setCopiedAiTicket(false);
+      setAiSubmittedRecord(saved);
+    } catch (err) {
+      setAiSubmitError(
+        err instanceof Error ? err.message : "Failed to submit complaint to PostgreSQL.",
+      );
+    } finally {
+      setAiSubmitting(false);
+    }
   };
 
   const applyOfflineEmergencyCheck = (text: string): PolicyAssessment | null => {
@@ -391,20 +621,28 @@ export default function AiIntakeAssistant({
     let locationToolRequested = false;
 
     try {
+      const sanitizedMessages = conversation
+        .map((m) => ({
+          role: m.role,
+          content: m.content.trim().slice(0, INTAKE_LIMITS.maxMessageChars),
+        }))
+        .filter((m) => m.content.length > 0)
+        .slice(-INTAKE_LIMITS.maxMessagesPerRequest);
+
       const response = await fetch("/api/intake/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
           locale: chatLocale,
-          messages: conversation.map((m) => ({ role: m.role, content: m.content })),
+          messages: sanitizedMessages,
           currentDraft: sanitizeDraftForRequest(snapshotBefore.draft),
           manualFields: (Object.keys(snapshotBefore.manualFields) as IntakeFieldKey[]).filter(
             (k) => snapshotBefore.manualFields[k],
           ),
           questionCount: Math.min(snapshotBefore.questionCount, MAX_AI_QUESTIONS),
           locationAlreadyShared: Boolean(geoCoords || snapshotBefore.draft.location.trim()),
-          attachedFileCount: files.length,
+          attachedFileCount: Math.min(files.length, MAX_UPLOAD_FILES),
         }),
       });
 
@@ -503,7 +741,13 @@ export default function AiIntakeAssistant({
             }
           } else if (event.type === "error") {
             onPolicyChange(event.policy);
-            setErrorMsg(t("aiIntake.errUnavailable"));
+            setErrorMsg(
+              event.errorCode === "rate_limited"
+                ? t("aiIntake.errRateLimited")
+                : event.errorCode === "ai_not_configured"
+                  ? t("aiIntake.errNotConfigured")
+                  : t("aiIntake.errUnavailable"),
+            );
             setStreamingText("");
           }
         }
@@ -546,37 +790,68 @@ export default function AiIntakeAssistant({
     });
   };
 
-  const handleOptionSubmit = (assistantMsgId: string) => {
-    const optionText = draftSelections[assistantMsgId];
-    if (!optionText || inFlightRef.current || streaming) return;
+  const optionBusyRef = useRef<boolean>(false);
 
-    const snapshot = captureSnapshot();
-    // Mark choice inside the assistant message and lock that list — NO separate user bubble added.
-    const lockedConversation = messages.map((m) =>
-      m.id === assistantMsgId
-        ? { ...m, selectedOption: optionText, optionsLocked: true }
-        : m.role === "assistant" && m.quickReplies?.length && !m.optionsLocked
-          ? { ...m, optionsLocked: true }
-          : m,
-    );
-    setDraftSelections((prev) => {
-      const next = { ...prev };
-      delete next[assistantMsgId];
-      return next;
-    });
-    const hiddenTurn: IntakeChatMessage = {
-      id: makeMessageId(),
-      role: "user",
-      content: optionText,
-      hiddenFromUi: true,
-      createdAt: new Date().toISOString(),
-    };
-    void executeChatTurn({
-      conversation: [...lockedConversation, hiddenTurn],
-      snapshotBefore: snapshot,
-      triggerTextForSafety: optionText,
-      clearInput: false,
-    });
+  const handleOptionSubmit = async (assistantMsgId: string) => {
+    const optionText = draftSelections[assistantMsgId];
+    if (!optionText || inFlightRef.current || streaming || optionBusyRef.current) return;
+    optionBusyRef.current = true;
+
+    try {
+      const snapshot = captureSnapshot();
+      const isUseCurrentLocation =
+        optionText.toLowerCase().includes("current location") ||
+        optionText.includes("वर्तमान लोकेशन") ||
+        optionText.includes("सध्याचे ठिकाण");
+
+      let resolvedOptionText = optionText;
+      if (isUseCurrentLocation) {
+        const detected = await detectCurrentLocationAdvanced();
+        if (detected.ok) {
+          onGeoCoordsChange(detected.coordinates);
+          setAutoLocState("ready");
+          onManualFieldChange("location", detected.address);
+          if (detected.landmark) onManualFieldChange("landmark", detected.landmark);
+          if (detected.nearestWard) onManualFieldChange("ward", detected.nearestWard);
+          resolvedOptionText = detected.address;
+          snapshot.draft = {
+            ...snapshot.draft,
+            location: detected.address,
+            landmark: detected.landmark ?? snapshot.draft.landmark,
+            ward: detected.nearestWard ?? snapshot.draft.ward,
+          };
+        }
+      }
+
+      // Mark choice inside the assistant message and lock that list — NO separate user bubble added.
+      const lockedConversation = messagesRef.current.map((m) =>
+        m.id === assistantMsgId
+          ? { ...m, selectedOption: optionText, optionsLocked: true }
+          : m.role === "assistant" && m.quickReplies?.length && !m.optionsLocked
+            ? { ...m, optionsLocked: true }
+            : m,
+      );
+      setDraftSelections((prev) => {
+        const next = { ...prev };
+        delete next[assistantMsgId];
+        return next;
+      });
+      const hiddenTurn: IntakeChatMessage = {
+        id: makeMessageId(),
+        role: "user",
+        content: resolvedOptionText,
+        hiddenFromUi: true,
+        createdAt: new Date().toISOString(),
+      };
+      void executeChatTurn({
+        conversation: [...lockedConversation, hiddenTurn],
+        snapshotBefore: snapshot,
+        triggerTextForSafety: resolvedOptionText,
+        clearInput: false,
+      });
+    } finally {
+      optionBusyRef.current = false;
+    }
   };
 
   const handleRegenerate = (assistantMsgId: string) => {
@@ -697,10 +972,7 @@ export default function AiIntakeAssistant({
       value: draft.category ? tCategory(draft.category) : "",
     },
     { key: "priority", label: t("complaints.colPriority"), value: tPriority(draft.priority) },
-    { key: "ward", label: t("complaints.ward"), value: draft.ward },
     { key: "location", label: t("track.locationLabel"), value: draft.location },
-    { key: "landmark", label: t("submit.landmarkLabel"), value: draft.landmark },
-    { key: "description", label: t("submit.descLabel"), value: draft.description },
   ];
   if (draft.duration.trim()) {
     draftSummaryFields.push({
@@ -907,23 +1179,318 @@ export default function AiIntakeAssistant({
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         {/* Main guided chat column */}
-        <section className="flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-card xl:col-span-2">
-          <div className="flex items-center gap-2.5 border-b border-border-subtle px-4 py-3.5 sm:px-5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text ring-1 ring-accent-ring">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold text-fg sm:text-base">
-                {t("aiIntake.chatTitle")}
-              </h2>
-              <p className="truncate text-[11px] text-fg-muted">
-                {t("aiIntake.questionCounter", {
-                  current: Math.min(questionCount, MAX_AI_QUESTIONS),
-                  max: MAX_AI_QUESTIONS,
-                })}
-              </p>
+        <section
+          ref={chatSectionRef}
+          className="relative flex flex-col overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card xl:col-span-2"
+        >
+          <div className="flex items-center justify-between gap-2.5 border-b border-border-subtle px-4 py-3.5 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((open) => !open)}
+                aria-expanded={historyOpen}
+                aria-label="Chat History"
+                title="Chat History"
+                className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border-subtle bg-surface-elevated text-fg-secondary transition-colors hover:border-border-strong hover:text-fg focus-visible:outline-2 focus-visible:outline-brand-500"
+              >
+                <Menu className="h-4 w-4" aria-hidden="true" />
+                {chatSessions.length > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-semibold text-white ring-2 ring-surface">
+                    {chatSessions.length}
+                  </span>
+                )}
+              </button>
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-semibold text-fg sm:text-base">
+                  NextCiv AI Assistant
+                </h2>
+                <p className="truncate text-[11px] text-fg-muted">
+                  {t("aiIntake.questionCounter", {
+                    current: Math.min(questionCount, MAX_AI_QUESTIONS),
+                    max: MAX_AI_QUESTIONS,
+                  })}
+                </p>
+              </div>
             </div>
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                disabled={streaming}
+                onClick={() => {
+                  onStartOver();
+                  setHistoryOpen(false);
+                }}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13.5px] font-normal text-fg-secondary transition-colors hover:bg-[#efefef] hover:text-fg dark:hover:bg-surface-elevated disabled:opacity-50"
+                title="New chat"
+              >
+                <SquarePen className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">New chat</span>
+              </button>
+            )}
           </div>
+
+          {/* Chat History Drawer (ChatGPT-style minimal sidebar, resizable, editable names) */}
+          {historyOpen && (
+            <div className={cn("absolute inset-0 z-20 flex", resizingHistory && "select-none")}>
+              <div
+                style={{ width: `${historyWidth}px` }}
+                className="relative flex h-full max-w-[85%] shrink-0 flex-col border-r border-border-subtle bg-[#f9f9f9] shadow-elevated dark:bg-[#21252b]"
+              >
+                {/* Top row: Brand title + Search + Sidebar close icon */}
+                <div className="flex items-center justify-between gap-2 px-3.5 pb-2 pt-3.5">
+                  <p className="truncate pl-1 text-[16px] font-bold tracking-[-0.02em] text-[#0d0d0d] dark:text-[#ececf1]">
+                    NextCiv AI
+                  </p>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHistorySearchOpen((open) => {
+                          if (open) setHistoryQuery("");
+                          return !open;
+                        });
+                      }}
+                      aria-label="Search chats"
+                      title="Search chats"
+                      className={cn(
+                        "flex h-8 w-8 items-center justify-center rounded-lg text-[#5d5d5d] transition-colors hover:bg-[#ececec] hover:text-[#0d0d0d] dark:text-fg-muted dark:hover:bg-surface-elevated dark:hover:text-fg",
+                        historySearchOpen && "bg-[#ececec] text-[#0d0d0d] dark:bg-surface-elevated dark:text-fg",
+                      )}
+                    >
+                      <Search className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingSessionId(null);
+                        setHistoryOpen(false);
+                      }}
+                      aria-label="Close sidebar"
+                      title="Close sidebar"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d5d5d] transition-colors hover:bg-[#ececec] hover:text-[#0d0d0d] dark:text-fg-muted dark:hover:bg-surface-elevated dark:hover:text-fg"
+                    >
+                      <PanelLeft className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* ChatGPT-style neutral New chat row */}
+                <div className="px-2.5 pb-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={streaming}
+                    onClick={() => {
+                      onStartOver();
+                      setHistoryOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[14px] font-normal text-[#0d0d0d] transition-colors hover:bg-[#ececec] dark:text-[#ececf1] dark:hover:bg-surface-elevated disabled:opacity-50"
+                  >
+                    <SquarePen
+                      className="h-[18px] w-[18px] shrink-0 stroke-[1.75] text-[#2d2d2d] dark:text-[#d1d5db]"
+                      aria-hidden="true"
+                    />
+                    <span>New chat</span>
+                  </button>
+
+                  {historySearchOpen && (
+                    <div className="relative mt-2">
+                      <Search
+                        className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        autoFocus
+                        value={historyQuery}
+                        onChange={(e) => setHistoryQuery(e.target.value)}
+                        placeholder="Search chat history..."
+                        aria-label="Search chat history"
+                        className="h-8 w-full rounded-lg border border-border-subtle bg-surface pl-8 pr-2.5 text-xs text-fg placeholder:text-fg-muted focus:border-border-strong focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex-1 overflow-y-auto px-2.5 pb-3 pt-1">
+                  <p className="px-2.5 pb-1.5 text-[11px] font-medium text-fg-muted">
+                    Your chats
+                  </p>
+                  {loadingHistory ? (
+                    <div className="flex items-center justify-center gap-2 py-10 text-xs text-fg-muted">
+                      <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Loading chats...
+                    </div>
+                  ) : (() => {
+                    const q = historyQuery.trim().toLowerCase();
+                    const filteredSessions = q
+                      ? chatSessions.filter((s) => s.title.toLowerCase().includes(q))
+                      : chatSessions;
+
+                    if (filteredSessions.length === 0) {
+                      return (
+                        <div className="px-3 py-10 text-center text-xs text-fg-muted">
+                          <MessageSquare
+                            className="mx-auto mb-2 h-6 w-6 opacity-45"
+                            aria-hidden="true"
+                          />
+                          <p className="font-medium text-fg-secondary">
+                            {q ? "No matching chats" : "No saved chats yet"}
+                          </p>
+                          {!q && (
+                            <p className="mt-1">
+                              Your conversations save automatically in PostgreSQL.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <ul className="space-y-0.5">
+                        {filteredSessions.map((session) => {
+                          const isActive = session.id === activeSessionId;
+                          const isRenaming = renamingSessionId === session.id;
+                          const visibleMsgCount = session.messages.filter(
+                            (m) => !m.hiddenFromUi,
+                          ).length;
+                          const dateLabel = new Date(
+                            session.updatedAt || session.createdAt,
+                          ).toLocaleDateString(undefined, {
+                            day: "numeric",
+                            month: "short",
+                          });
+                          return (
+                            <li
+                              key={session.id}
+                              className={cn(
+                                "group flex items-center gap-1 rounded-xl px-2.5 py-2 transition-colors",
+                                isActive
+                                  ? "bg-[#e8e8e8] text-[#0d0d0d] dark:bg-surface-elevated dark:text-fg"
+                                  : "text-[#2d2d2d] hover:bg-[#efefef] dark:text-fg-secondary dark:hover:bg-surface-elevated/70",
+                              )}
+                            >
+                              {isRenaming ? (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    commitSessionRename(session.id);
+                                  }}
+                                  className="flex min-w-0 flex-1 items-center gap-1"
+                                >
+                                  <input
+                                    type="text"
+                                    autoFocus
+                                    maxLength={120}
+                                    value={renameDraft}
+                                    onChange={(e) => setRenameDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Escape") {
+                                        setRenamingSessionId(null);
+                                        setRenameDraft("");
+                                      }
+                                    }}
+                                    aria-label="Rename chat"
+                                    className="h-7 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 text-[13px] font-normal text-fg focus:outline-none"
+                                  />
+                                  <button
+                                    type="submit"
+                                    aria-label="Save chat name"
+                                    title="Save"
+                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#0d0d0d] text-white hover:opacity-85 dark:bg-[#ececf1] dark:text-[#0d0d0d]"
+                                  >
+                                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRenamingSessionId(null);
+                                      setRenameDraft("");
+                                    }}
+                                    aria-label="Cancel rename"
+                                    title="Cancel"
+                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-surface hover:text-fg"
+                                  >
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                </form>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={streaming}
+                                    onClick={() => {
+                                      onSelectSession?.(session);
+                                      setHistoryOpen(false);
+                                    }}
+                                    className="min-w-0 flex-1 text-left disabled:opacity-50"
+                                  >
+                                    <p className="truncate text-[13.5px] font-normal leading-snug text-[#0d0d0d] dark:text-[#ececf1]">
+                                      {session.title}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-fg-muted">
+                                      {visibleMsgCount} messages · {dateLabel}
+                                    </p>
+                                  </button>
+                                  {onRenameSession && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRenamingSessionId(session.id);
+                                        setRenameDraft(session.title);
+                                      }}
+                                      aria-label={`Rename chat ${session.title}`}
+                                      title="Rename chat"
+                                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted opacity-0 transition-all hover:bg-surface hover:text-fg group-hover:opacity-100 focus:opacity-100 max-sm:opacity-75"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  {onDeleteSession && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void onDeleteSession(session.id)}
+                                      aria-label={`Delete chat ${session.title}`}
+                                      title="Delete chat"
+                                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-muted opacity-0 transition-all hover:bg-danger-soft hover:text-danger-text group-hover:opacity-100 focus:opacity-100 max-sm:opacity-75"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    );
+                  })()}
+                </div>
+
+                {/* Drag-to-resize handle on right edge */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize chat history sidebar"
+                  onPointerDown={startResizingHistory}
+                  title="Drag to resize"
+                  className={cn(
+                    "absolute inset-y-0 -right-1 z-30 w-2 cursor-col-resize transition-colors",
+                    resizingHistory ? "bg-border-strong/60" : "hover:bg-border-strong/35",
+                  )}
+                />
+              </div>
+              <button
+                type="button"
+                aria-label="Close chat history backdrop"
+                onClick={() => {
+                  setRenamingSessionId(null);
+                  setHistoryOpen(false);
+                }}
+                className="flex-1 bg-black/20 backdrop-blur-[1px]"
+              />
+            </div>
+          )}
 
           {/* Conversation thread */}
           <div className="min-h-65 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5">
@@ -973,27 +1540,59 @@ export default function AiIntakeAssistant({
               if (msg.hiddenFromUi) return null;
 
               if (msg.role === "user") {
+                const isCopied = copiedUserMsgId === msg.id;
                 return (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[92%] rounded-2xl rounded-tr-sm bg-brand-600 px-4 py-3 text-sm leading-relaxed text-white sm:max-w-[82%]">
-                      <p className="whitespace-pre-line">{msg.content}</p>
-                      <div className="mt-1.5 flex justify-end">
-                        <button
-                          type="button"
-                          disabled={streaming}
-                          onClick={() => handleEditMessage(idx)}
-                          className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 disabled:opacity-50"
-                        >
-                          <Edit3 className="h-3 w-3" aria-hidden="true" />
-                          {t("aiIntake.editBtn")}
-                        </button>
-                      </div>
+                  <div key={msg.id} className="group flex flex-col items-end">
+                    <div className="max-w-[88%] rounded-3xl bg-[#f4f4f4] px-5 py-2.5 text-[15px] font-normal leading-[1.6] tracking-[-0.005em] text-[#0d0d0d] dark:bg-[#2f343f] dark:text-[#ececf1] sm:max-w-[75%]">
+                      <p className="whitespace-pre-line break-words">{msg.content}</p>
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-end gap-1 pr-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(msg.content).then(() => {
+                            setCopiedUserMsgId(msg.id);
+                            setTimeout(() => {
+                              setCopiedUserMsgId((curr) => (curr === msg.id ? null : curr));
+                            }, 1800);
+                          });
+                        }}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-elevated hover:text-fg"
+                        aria-label={isCopied ? "Copied" : "Copy message"}
+                        title={isCopied ? "Copied" : "Copy"}
+                      >
+                        {isCopied ? (
+                          <Check className="h-4 w-4 text-accent-text" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={streaming}
+                        onClick={() => handleEditMessage(idx)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-elevated hover:text-fg disabled:opacity-50"
+                        aria-label={t("aiIntake.editBtn")}
+                        title={t("aiIntake.editBtn")}
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
                 );
               }
 
-              const hasOptions = Boolean(msg.quickReplies && msg.quickReplies.length > 0);
+              const wardSet = new Set<string>(WARD_OPTIONS as readonly string[]);
+              const rawOptions = (msg.quickReplies ?? []).filter(
+                (opt) => !wardSet.has(opt) && !/^ward\s+\d+/i.test(opt.trim()),
+              );
+              const displayOptions =
+                rawOptions.length > 0
+                  ? rawOptions
+                  : msg.step === "location" || msg.locationToolState
+                    ? ["Use Current Location"]
+                    : [];
+              const hasOptions = displayOptions.length > 0;
               const isLocked = Boolean(msg.optionsLocked || msg.selectedOption || streaming);
               const isLatestAssistant = msg.id === lastAssistantId;
               const activeChoice = msg.selectedOption ?? draftSelections[msg.id] ?? "";
@@ -1013,7 +1612,7 @@ export default function AiIntakeAssistant({
                           aria-label={t("aiIntake.quickRepliesAria")}
                           className="space-y-1.5"
                         >
-                          {msg.quickReplies!.slice(0, 4).map((option) => {
+                          {displayOptions.slice(0, 4).map((option) => {
                             const selected = activeChoice === option;
                             return (
                               <button
@@ -1057,7 +1656,7 @@ export default function AiIntakeAssistant({
                             size="sm"
                             variant="primary"
                             disabled={!draftSelections[msg.id]}
-                            onClick={() => handleOptionSubmit(msg.id)}
+                            onClick={() => void handleOptionSubmit(msg.id)}
                           >
                             {t("aiIntake.submitOptionBtn")}
                           </Button>
@@ -1422,7 +2021,7 @@ export default function AiIntakeAssistant({
                         title={t("aiIntake.sendBtn")}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:bg-border-strong disabled:text-fg-muted"
                       >
-                        <ArrowUp className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                        <ArrowUp className="h-4 w-4 rotate-90 stroke-[2.5]" aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -1452,6 +2051,45 @@ export default function AiIntakeAssistant({
                   {Math.round(confidence * 100)}%
                 </span>
               )}
+            </div>
+
+            {/* Smart Auto-Location Status Bar */}
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-elevated/70 px-3 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                {autoLocState === "detecting" ? (
+                  <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-info-text" aria-hidden="true" />
+                ) : geoCoords ? (
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+                ) : (
+                  <LocateFixed className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                )}
+                <span className="truncate text-fg-secondary">
+                  {autoLocState === "detecting"
+                    ? "Auto-detecting live GPS..."
+                    : geoCoords
+                      ? `GPS pinned (${geoCoords.lat.toFixed(4)}, ${geoCoords.lng.toFixed(4)})${
+                          geoCoords.accuracyMeters ? ` · ±${geoCoords.accuracyMeters}m` : ""
+                        }`
+                      : autoLocState === "denied"
+                        ? "GPS blocked — type location or retry"
+                        : "GPS auto-location ready"}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={autoLocState === "detecting"}
+                onClick={() =>
+                  void triggerSmartAutoLocation({ force: true, respectManualLocation: false })
+                }
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-fg-secondary transition-colors hover:border-border-strong hover:text-fg disabled:opacity-50"
+                title="Detect current GPS location"
+              >
+                <RefreshCw
+                  className={cn("h-3 w-3", autoLocState === "detecting" && "animate-spin")}
+                  aria-hidden="true"
+                />
+                {geoCoords ? "Refresh" : "Detect"}
+              </button>
             </div>
 
             {policy?.needsHumanReview && (
@@ -1503,6 +2141,25 @@ export default function AiIntakeAssistant({
                         )}
                       </dd>
                     )}
+                    {key === "location" && (
+                      <button
+                        type="button"
+                        disabled={autoLocState === "detecting"}
+                        onClick={() =>
+                          void triggerSmartAutoLocation({ force: true, respectManualLocation: false })
+                        }
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 py-1.5 text-[11px] font-medium text-fg-secondary transition-colors hover:border-brand-500 hover:bg-accent-soft hover:text-accent-text disabled:opacity-50"
+                      >
+                        {autoLocState === "detecting" ? (
+                          <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <LocateFixed className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
+                        )}
+                        {autoLocState === "detecting"
+                          ? "Detecting current location..."
+                          : "Use Current Location"}
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -1512,7 +2169,13 @@ export default function AiIntakeAssistant({
               <Button
                 size="lg"
                 className="w-full"
-                onClick={() => setConfirmOpen(true)}
+                onClick={() => {
+                  setAiSubmitError(null);
+                  setConfirmOpen(true);
+                  if (!geoCoords && autoLocState !== "denied") {
+                    void triggerSmartAutoLocation({ force: false, respectManualLocation: true });
+                  }
+                }}
                 disabled={!draft.title.trim() && !draft.description.trim()}
               >
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
@@ -1525,7 +2188,7 @@ export default function AiIntakeAssistant({
             </div>
 
             <p className="mt-3 text-[11px] leading-relaxed text-fg-muted">
-              {t("aiIntake.noDbNotice")}
+              Auto-location pins live GPS coordinates & street address before saving to PostgreSQL.
             </p>
           </section>
         </aside>
@@ -1543,32 +2206,51 @@ export default function AiIntakeAssistant({
 
       <Dialog
         open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => {
+          if (!aiSubmitting) setConfirmOpen(false);
+        }}
         title={t("aiIntake.confirmDialogTitle")}
-        description={t("aiIntake.confirmDialogDesc")}
+        description="Review your AI-prepared complaint and live GPS location before saving to PostgreSQL."
       >
         <div className="space-y-4 text-sm text-fg-secondary">
-          <p className="leading-relaxed">{t("aiIntake.confirmDialogBody")}</p>
-          <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs">
+          <div className="space-y-1.5 rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs">
             <p className="font-semibold text-fg">
               {draft.title.trim() || t("common.notEnteredYet")}
             </p>
-            <p className="mt-1 text-fg-muted">
+            <p className="text-fg-muted">
               {draft.category ? tCategory(draft.category) : t("common.unselected")} · {draft.ward} ·{" "}
               {tPriority(draft.priority)}
             </p>
+            <p className="flex items-center gap-1.5 text-fg-secondary">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-info-text" aria-hidden="true" />
+              <span>
+                {draft.location.trim() || "Auto-detecting GPS location on submit..."}
+                {geoCoords
+                  ? ` (${geoCoords.lat.toFixed(4)}, ${geoCoords.lng.toFixed(4)})`
+                  : ""}
+              </span>
+            </p>
             {policy?.needsHumanReview && (
-              <p className="mt-2 font-semibold text-warning-text">
+              <p className="pt-1 font-semibold text-warning-text">
                 {t("aiIntake.humanReviewBadge")}
               </p>
             )}
           </div>
+
+          {aiSubmitError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-danger-ring bg-danger-soft px-3.5 py-2.5 text-xs text-danger-text"
+            >
+              {aiSubmitError}
+            </p>
+          )}
+
           <div className="flex flex-wrap justify-end gap-2.5">
-            <Button variant="secondary" onClick={() => setConfirmOpen(false)}>
-              {t("aiIntake.continueEditing")}
-            </Button>
             <Button
-              variant="primary"
+              type="button"
+              variant="secondary"
+              disabled={aiSubmitting}
               onClick={() => {
                 setConfirmOpen(false);
                 onSwitchToManual();
@@ -1576,8 +2258,102 @@ export default function AiIntakeAssistant({
             >
               {t("aiIntake.editInManualBtn")}
             </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={aiSubmitting}
+              onClick={() => void handleDirectAiSubmit()}
+            >
+              {aiSubmitting ? (
+                <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              )}
+              {aiSubmitting ? "Submitting..." : "Submit Complaint"}
+            </Button>
           </div>
         </div>
+      </Dialog>
+
+      {/* Success Dialog after direct AI submission to PostgreSQL */}
+      <Dialog
+        open={aiSubmittedRecord !== null}
+        onClose={() => setAiSubmittedRecord(null)}
+        title="Complaint Registered Successfully"
+        description="Your AI-assisted complaint and GPS location have been saved in PostgreSQL."
+      >
+        {aiSubmittedRecord && (
+          <div className="space-y-4 text-sm text-fg-secondary">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-accent-ring bg-accent-soft px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">
+                  Unique Ticket ID
+                </p>
+                <p className="mt-0.5 font-mono text-base font-bold text-accent-text">
+                  {getTicketCode(aiSubmittedRecord)}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-fg-muted">
+                  Ref: {aiSubmittedRecord.id}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(getTicketCode(aiSubmittedRecord))
+                    .then(() => {
+                      setCopiedAiTicket(true);
+                      setTimeout(() => setCopiedAiTicket(false), 2000);
+                    });
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-surface-elevated"
+              >
+                {copiedAiTicket ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-accent-text" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy ID
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="space-y-1.5 rounded-xl border border-border-subtle bg-surface-elevated p-3.5 text-xs">
+              <p className="font-semibold text-fg">{aiSubmittedRecord.title}</p>
+              <p className="text-fg-muted">
+                {tCategory(aiSubmittedRecord.category)} · {aiSubmittedRecord.ward} ·{" "}
+                {tPriority(aiSubmittedRecord.priority)}
+              </p>
+              <p className="text-fg-secondary">
+                Location: <span className="font-medium text-fg">{aiSubmittedRecord.location}</span>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2.5">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setAiSubmittedRecord(null);
+                  onStartOver();
+                }}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                New Complaint
+              </Button>
+              <Button
+                href={`/track?id=${encodeURIComponent(getTicketCode(aiSubmittedRecord))}`}
+                variant="primary"
+              >
+                {t("submit.dialogTrack")}
+              </Button>
+            </div>
+          </div>
+        )}
       </Dialog>
     </div>
   );

@@ -27,11 +27,19 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import { FormField, SelectInput, TextArea, TextInput } from "@/components/ui/FormField";
-import CurrentLocationInput, { type GeoCoordinates } from "@/components/ui/CurrentLocationInput";
+import CurrentLocationInput, {
+  type GeoCoordinates,
+  type ResolvedLocationPayload,
+} from "@/components/ui/CurrentLocationInput";
 import LocationPreviewMap from "./LocationPreviewMap";
 import { EMERGENCY_NUMBER } from "@/backend/config/temporaryIntakePolicy";
 import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
 import { createComplaintViaApi, getTicketCode } from "@/lib/complaintStore";
+import {
+  detectCurrentLocationAdvanced,
+  queryGeolocationPermission,
+  WARD_COORDINATES,
+} from "@/lib/locationAuto";
 import { formatFileSize } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
 import type {
@@ -157,7 +165,23 @@ export default function SubmitComplaintForm({
   const [submittedRecord, setSubmittedRecord] = useState<ComplaintDetail | null>(null);
   const [copiedId, setCopiedId] = useState<boolean>(false);
 
-  const selectedCoords = geoCoords ?? WARD_COORDS[draft.ward] ?? { lat: 19.076, lng: 72.8777 };
+  const selectedCoords = geoCoords ?? WARD_COORDINATES[draft.ward] ?? { lat: 19.076, lng: 72.8777 };
+
+  const handleResolvedLocation = (details: ResolvedLocationPayload): void => {
+    // On auto-trigger, never overwrite text the citizen already typed.
+    // On explicit manual click ("Use Current Location" / "Refresh GPS"), always fill fresh address.
+    if (!details.isAuto || !draft.location.trim()) {
+      onFieldChange("location", details.address);
+      clearFieldError("location");
+    }
+    if (details.landmark && (!details.isAuto || !draft.landmark.trim())) {
+      onFieldChange("landmark", details.landmark);
+    }
+    if (details.nearestWard && (!details.isAuto || !draft.ward)) {
+      onFieldChange("ward", details.nearestWard);
+      clearFieldError("ward");
+    }
+  };
 
   const addSelectedFiles = (incoming: File[]): void => {
     setFileError(null);
@@ -286,15 +310,44 @@ export default function SubmitComplaintForm({
 
     setSubmitting(true);
     try {
+      // Pre-submit auto-location safety net: if GPS permission is already granted and coords aren't captured yet, grab them seamlessly.
+      let finalCoords = selectedCoords;
+      let finalLocation = draft.location;
+      let finalLandmark = draft.landmark;
+      let finalWard = draft.ward;
+
+      if (!geoCoords) {
+        const perm = await queryGeolocationPermission();
+        if (perm === "granted") {
+          const live = await detectCurrentLocationAdvanced();
+          if (live.ok) {
+            finalCoords = live.coordinates;
+            onGeoCoordsChange(live.coordinates);
+            if (!finalLocation.trim()) {
+              finalLocation = live.address;
+              onFieldChange("location", live.address);
+            }
+            if (!finalLandmark.trim() && live.landmark) {
+              finalLandmark = live.landmark;
+              onFieldChange("landmark", live.landmark);
+            }
+            if (live.nearestWard) {
+              finalWard = live.nearestWard;
+              onFieldChange("ward", live.nearestWard);
+            }
+          }
+        }
+      }
+
       const created = await createComplaintViaApi({
         title: draft.title,
         category: draft.category as ComplaintCategory,
         priority: draft.priority,
         description: draft.description,
-        ward: draft.ward,
-        location: draft.location,
-        landmark: draft.landmark,
-        coordinates: { lat: selectedCoords.lat, lng: selectedCoords.lng },
+        ward: finalWard,
+        location: finalLocation,
+        landmark: finalLandmark,
+        coordinates: { lat: finalCoords.lat, lng: finalCoords.lng },
         evidence,
         submittedByUid: user?.uid ?? undefined,
         submittedByName: user?.displayName ?? undefined,
@@ -596,6 +649,8 @@ export default function SubmitComplaintForm({
                     }}
                     coordinates={geoCoords}
                     onCoordinatesChange={onGeoCoordsChange}
+                    onResolvedLocation={handleResolvedLocation}
+                    autoTrigger
                     placeholder={t("submit.addressPlaceholder")}
                     error={errors.location}
                     required

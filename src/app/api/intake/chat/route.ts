@@ -1,5 +1,5 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { Output, streamText } from "ai";
+import { Output, generateText, streamText } from "ai";
 import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
 import {
   INTAKE_LIMITS,
@@ -15,9 +15,38 @@ import {
 } from "@/backend/services/intakePolicyGate";
 import { buildIntakeSystemPrompt, buildUntrustedMessages } from "@/backend/services/intakePrompt";
 import { buildRequestLocationToolEvent } from "@/backend/services/intakeTools";
-import { aiIntakeLlmOutputSchema, intakeChatRequestSchema } from "@/backend/validators/intake";
+import {
+  aiIntakeLlmOutputSchema,
+  aiIntakeLlmRawOutputSchema,
+  intakeChatRequestSchema,
+  normalizeAiIntakeLlmOutput,
+  type AiIntakeLlmRawOutput,
+} from "@/backend/validators/intake";
 import { WARD_OPTIONS } from "@/data/dashboard";
-import type { AiTurnPayload, IntakeStreamEvent, PartialIntakeDraft } from "@/types/intake";
+import type { AiTurnPayload, IntakeStep, IntakeStreamEvent, PartialIntakeDraft } from "@/types/intake";
+
+const VALID_INTAKE_STEPS = new Set<IntakeStep>(["issue", "duration", "location", "impact", "review"]);
+
+function isUpstreamRateLimitError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { statusCode?: unknown; message?: unknown; cause?: unknown };
+  if (rec.statusCode === 429) return true;
+  if (typeof rec.message === "string" && /\b(429|rate\s*limit|quota|resource_exhausted)\b/i.test(rec.message)) {
+    return true;
+  }
+  return rec.cause ? isUpstreamRateLimitError(rec.cause) : false;
+}
+
+function describeSafeError(err: unknown): string {
+  if (!err || typeof err !== "object") return String(err);
+  const rec = err as { name?: unknown; statusCode?: unknown; message?: unknown };
+  const parts = [
+    typeof rec.name === "string" ? rec.name : "Error",
+    typeof rec.statusCode === "number" ? `status=${rec.statusCode}` : null,
+    typeof rec.message === "string" ? rec.message.slice(0, 180) : null,
+  ].filter(Boolean);
+  return parts.join(" | ");
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -269,44 +298,75 @@ export async function POST(request: Request): Promise<Response> {
           controller.enqueue(encodeNdjson({ type: "policy", policy: preCheckPolicy }));
         }
 
-        const result = streamText({
-          model: google(modelName),
-          system: systemPrompt,
-          messages: llmMessages,
-          output: Output.object({ schema: aiIntakeLlmOutputSchema }),
-          temperature: 0.2,
-          maxOutputTokens: 900,
-          abortSignal: request.signal,
-        });
+        let rawOutput: AiIntakeLlmRawOutput;
+        try {
+          const result = streamText({
+            model: google(modelName),
+            system: systemPrompt,
+            messages: llmMessages,
+            output: Output.object({ schema: aiIntakeLlmRawOutputSchema }),
+            temperature: 0.2,
+            maxOutputTokens: 2048,
+            maxRetries: 2,
+            abortSignal: request.signal,
+          });
 
-        let lastSnapshot = "";
-        for await (const partial of result.partialOutputStream) {
-          if (!partial || typeof partial !== "object") continue;
-          const partialEvent: IntakeStreamEvent = {
-            type: "partial",
-            assistantMessage:
-              typeof partial.assistantMessage === "string" ? partial.assistantMessage : undefined,
-            nextQuestion:
-              typeof partial.nextQuestion === "string" || partial.nextQuestion === null
-                ? partial.nextQuestion
+          let lastSnapshot = "";
+          for await (const partial of result.partialOutputStream) {
+            if (!partial || typeof partial !== "object") continue;
+            const safeStep =
+              typeof partial.activeStep === "string" &&
+              VALID_INTAKE_STEPS.has(partial.activeStep as IntakeStep)
+                ? (partial.activeStep as IntakeStep)
+                : undefined;
+            const partialEvent: IntakeStreamEvent = {
+              type: "partial",
+              assistantMessage:
+                typeof partial.assistantMessage === "string" ? partial.assistantMessage : undefined,
+              nextQuestion:
+                typeof partial.nextQuestion === "string" || partial.nextQuestion === null
+                  ? partial.nextQuestion
+                  : undefined,
+              quickReplies: Array.isArray(partial.quickReplies)
+                ? partial.quickReplies
+                    .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+                    .slice(0, INTAKE_LIMITS.maxQuickReplies)
                 : undefined,
-            quickReplies: Array.isArray(partial.quickReplies)
-              ? partial.quickReplies
-                  .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-                  .slice(0, INTAKE_LIMITS.maxQuickReplies)
-              : undefined,
-            activeStep: partial.activeStep,
-          };
-          const serialized = JSON.stringify(partialEvent);
-          if (serialized !== lastSnapshot) {
-            lastSnapshot = serialized;
-            controller.enqueue(encodeNdjson(partialEvent));
+              activeStep: safeStep,
+            };
+            const serialized = JSON.stringify(partialEvent);
+            if (serialized !== lastSnapshot) {
+              lastSnapshot = serialized;
+              controller.enqueue(encodeNdjson(partialEvent));
+            }
           }
+
+          rawOutput = await result.output;
+        } catch (streamErr) {
+          if (request.signal.aborted) {
+            throw streamErr;
+          }
+          console.warn("[intake/chat] streamText failed, retrying via generateText:", describeSafeError(streamErr));
+          const fallbackResult = await generateText({
+            model: google(modelName),
+            system: systemPrompt,
+            messages: llmMessages,
+            output: Output.object({ schema: aiIntakeLlmRawOutputSchema }),
+            temperature: 0.1,
+            maxOutputTokens: 2048,
+            maxRetries: 2,
+            abortSignal: request.signal,
+          });
+          rawOutput = fallbackResult.output;
         }
 
-        const rawOutput = await result.output;
-        const validatedOutput = aiIntakeLlmOutputSchema.safeParse(rawOutput);
+        const normalizedRaw = normalizeAiIntakeLlmOutput(rawOutput);
+        const validatedOutput = aiIntakeLlmOutputSchema.safeParse(normalizedRaw);
         if (!validatedOutput.success) {
+          console.error(
+            "[intake/chat] Normalized LLM output failed strict validation:",
+            validatedOutput.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
+          );
           const fallbackPolicy = evaluateIntakePolicy({
             rawUserTexts,
             locale,
@@ -379,7 +439,12 @@ export async function POST(request: Request): Promise<Response> {
             authTodo: true,
           }),
         );
-      } catch {
+      } catch (err) {
+        if (request.signal.aborted) {
+          return;
+        }
+        console.error("[intake/chat] AI request failed:", describeSafeError(err));
+        const rateLimited = isUpstreamRateLimitError(err);
         const fallbackPolicy = evaluateIntakePolicy({
           rawUserTexts,
           locale,
@@ -388,8 +453,10 @@ export async function POST(request: Request): Promise<Response> {
         controller.enqueue(
           encodeNdjson({
             type: "error",
-            errorCode: "ai_unavailable",
-            message: "AI assistant is temporarily unavailable. Please continue in Fill Manually mode.",
+            errorCode: rateLimited ? "rate_limited" : "ai_unavailable",
+            message: rateLimited
+              ? "Too many AI requests right now. Please wait a moment or continue in Fill Manually mode."
+              : "AI assistant is temporarily unavailable. Please continue in Fill Manually mode.",
             fallbackToManual: true,
             policy: fallbackPolicy,
           }),
