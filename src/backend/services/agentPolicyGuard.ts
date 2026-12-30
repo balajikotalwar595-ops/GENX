@@ -827,18 +827,21 @@ export async function applyDemoTimeFastForward(params: {
 
   const snap = checkOutcome.data as unknown as SlaStatusSnapshot;
   if (!params.reset && snap.reminderDue) {
-    await prisma.complaintPolicyState.update({
-      where: { complaintId: params.complaintId },
+    // Atomic conditional update prevents duplicate reminders under concurrent requests.
+    const claimed = await prisma.complaintPolicyState.updateMany({
+      where: { complaintId: params.complaintId, slaReminderSentAt: null },
       data: { slaReminderSentAt: new Date() },
     });
-    actions.push(
-      await executeSendMockWebhookTool({
-        complaintId: params.complaintId,
-        eventType: "SLA_REMINDER",
-        traceId,
-        model: null,
-      }),
-    );
+    if (claimed.count === 1) {
+      actions.push(
+        await executeSendMockWebhookTool({
+          complaintId: params.complaintId,
+          eventType: "SLA_REMINDER",
+          traceId,
+          model: null,
+        }),
+      );
+    }
   }
 
   if (!params.reset && snap.escalationDue) {

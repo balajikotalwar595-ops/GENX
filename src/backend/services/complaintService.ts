@@ -12,6 +12,7 @@ import {
 } from "@/backend/services/complaintId";
 import {
   evaluateActivePolicy,
+  persistPolicyStateInTx,
   runComplaintIntelligencePipeline,
   type ComplaintIntelligenceOutput,
 } from "@/backend/services/complaintIntelligenceService";
@@ -101,8 +102,55 @@ async function fetchOneRaw(idOrTicket: string) {
   });
 }
 
+const EVIDENCE_SUMMARY_SELECT = {
+  id: true,
+  fileName: true,
+  kind: true,
+  sizeLabel: true,
+  note: true,
+  mimeType: true,
+  metadataJson: true,
+} as const;
+
+type ComplaintRowShape = Omit<NonNullable<PrismaComplaintWithRelations>, "evidence"> & {
+  evidence: Array<{
+    id: string;
+    fileName: string;
+    kind: string;
+    sizeLabel: string;
+    note: string;
+    mimeType: string | null;
+    previewDataUrl?: string | null;
+    metadataJson: Prisma.JsonValue | null;
+  }>;
+};
+
+function encodeComplaintCursor(createdAt: Date, id: string): string {
+  return Buffer.from(JSON.stringify({ c: createdAt.toISOString(), i: id }), "utf8").toString(
+    "base64url",
+  );
+}
+
+function decodeComplaintCursor(raw?: string | null): { createdAt: Date; id: string } | null {
+  if (!raw || typeof raw !== "string" || raw.length > 256) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
+      c?: unknown;
+      i?: unknown;
+    };
+    if (typeof parsed.c !== "string" || typeof parsed.i !== "string" || !parsed.i.trim()) {
+      return null;
+    }
+    const dt = new Date(parsed.c);
+    if (!Number.isFinite(dt.getTime())) return null;
+    return { createdAt: dt, id: parsed.i.trim() };
+  } catch {
+    return null;
+  }
+}
+
 function mapComplaintToDetail(
-  row: NonNullable<PrismaComplaintWithRelations>,
+  row: ComplaintRowShape,
   options?: { maskSensitiveForNonOwner?: boolean },
 ): ComplaintDetail {
   const isProtected =
@@ -191,6 +239,78 @@ export async function getComplaintOwnership(idOrTicket: string): Promise<{
   });
 }
 
+export async function listComplaintsPageFromDb(
+  filter?: {
+    uid?: string;
+    email?: string;
+  },
+  options?: {
+    maskSensitiveForNonOwner?: boolean;
+    cursor?: string | null;
+    limit?: number;
+  },
+): Promise<{ complaints: ComplaintDetail[]; nextCursor: string | null }> {
+  const prisma = getPrisma();
+  const limit = Math.max(1, Math.min(100, options?.limit ?? 50));
+  const decodedCursor = decodeComplaintCursor(options?.cursor);
+
+  const ownerClauses: Array<Prisma.ComplaintWhereInput> = [];
+  if (filter?.uid?.trim()) {
+    ownerClauses.push({ submittedByUid: filter.uid.trim() });
+  }
+  if (filter?.email?.trim()) {
+    ownerClauses.push({
+      submittedByEmail: { equals: filter.email.trim(), mode: "insensitive" },
+    });
+  }
+
+  const andClauses: Prisma.ComplaintWhereInput[] = [];
+  if (ownerClauses.length === 1) andClauses.push(ownerClauses[0]);
+  else if (ownerClauses.length > 1) andClauses.push({ OR: ownerClauses });
+
+  if (decodedCursor) {
+    andClauses.push({
+      OR: [
+        { createdAt: { lt: decodedCursor.createdAt } },
+        {
+          AND: [
+            { createdAt: decodedCursor.createdAt },
+            { id: { lt: decodedCursor.id } },
+          ],
+        },
+      ],
+    });
+  }
+
+  const where: Prisma.ComplaintWhereInput | undefined =
+    andClauses.length === 0 ? undefined : andClauses.length === 1 ? andClauses[0] : { AND: andClauses };
+
+  const rows = await prisma.complaint.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit + 1,
+    include: {
+      // Omit previewDataUrl from list queries to keep responses fast and lightweight.
+      evidence: {
+        orderBy: { createdAt: "asc" },
+        select: EVIDENCE_SUMMARY_SELECT,
+      },
+      timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: {
+        select: { sensitive: true, identityHiding: true, taluka: true },
+      },
+    },
+  });
+
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const last = pageRows[pageRows.length - 1];
+  return {
+    complaints: pageRows.map((r) => mapComplaintToDetail(r, options)),
+    nextCursor: hasMore && last ? encodeComplaintCursor(last.createdAt, last.id) : null,
+  };
+}
+
 export async function listComplaintsFromDb(
   filter?: {
     uid?: string;
@@ -198,32 +318,8 @@ export async function listComplaintsFromDb(
   },
   options?: { maskSensitiveForNonOwner?: boolean },
 ): Promise<ComplaintDetail[]> {
-  const prisma = getPrisma();
-  const clauses: Array<Record<string, unknown>> = [];
-  if (filter?.uid?.trim()) {
-    clauses.push({ submittedByUid: filter.uid.trim() });
-  }
-  if (filter?.email?.trim()) {
-    clauses.push({
-      submittedByEmail: { equals: filter.email.trim(), mode: "insensitive" },
-    });
-  }
-  const where =
-    clauses.length === 0 ? undefined : clauses.length === 1 ? clauses[0] : { OR: clauses };
-
-  const rows = await prisma.complaint.findMany({
-    where,
-    orderBy: { createdAt: "desc" },
-    take: 200,
-    include: {
-      evidence: { orderBy: { createdAt: "asc" } },
-      timeline: { orderBy: { stepOrder: "asc" } },
-      policyState: {
-        select: { sensitive: true, identityHiding: true, taluka: true },
-      },
-    },
-  });
-  return rows.map((r) => mapComplaintToDetail(r, options));
+  const page = await listComplaintsPageFromDb(filter, { ...options, limit: 100 });
+  return page.complaints;
 }
 
 export async function findComplaintInDb(
@@ -276,109 +372,143 @@ export async function createComplaintWithIntelligenceInDb(
   }
 
   const department = policy.departmentName || fallbackDepartment;
-  const id = await generateUniqueComplaintId({
+  const today = toIsoDate(submittedAt);
+  const locationIdInput: ComplaintIdLocationInput = {
     taluka: policy.taluka !== "UNSPECIFIED" ? policy.taluka : payload.taluka || undefined,
     ward: payload.ward,
     location: payload.location,
     landmark: payload.landmark || undefined,
     year: submittedAt.getFullYear(),
-  });
-  // Store ONE unified canonical ID as both `id` (Complaint ID) and `ticketCode` (Ticket/Tracking ID).
-  const ticketCode = id;
+  };
 
-  const today = toIsoDate(submittedAt);
+  const isUniqueCollision = (err: unknown): boolean =>
+    Boolean(
+      err &&
+        typeof err === "object" &&
+        "code" in err &&
+        (err as { code?: unknown }).code === "P2002",
+    );
 
-  const created = await prisma.complaint.create({
-    data: {
-      id,
-      ticketCode,
-      title: payload.title,
-      description: payload.description,
-      category,
-      priority: payload.priority,
-      status: "Pending",
-      ward: payload.ward,
-      location: payload.location,
-      landmark: payload.landmark || null,
-      department,
-      lat: payload.coordinates.lat,
-      lng: payload.coordinates.lng,
-      submittedByUid: payload.submittedByUid || null,
-      submittedByName: payload.submittedByName || null,
-      submittedByEmail: payload.submittedByEmail || null,
-      verificationNote:
-        "Submitted by citizen. Resolution verification will open once the assigned department completes field action.",
-      createdAt: submittedAt,
-      evidence: {
-        create: payload.evidence.map((ev) => {
-          const sanitizedMeta = isProtectedOnIngest
-            ? stripSensitiveEvidenceMetadata(ev.metadata)
-            : ev.metadata;
-          return {
-            fileName: ev.fileName,
-            kind: ev.kind,
-            sizeLabel: ev.sizeLabel,
-            note: ev.note,
-            mimeType: ev.mimeType ?? sanitizedMeta?.mimeType ?? null,
-            previewDataUrl: ev.previewDataUrl ?? null,
-            metadataJson: sanitizedMeta
-              ? (sanitizedMeta as unknown as Prisma.InputJsonValue)
-              : undefined,
-          };
-        }),
-      },
-      timeline: {
-        create: [
-          {
-            stepOrder: 1,
-            step: "Submitted",
-            label: "Complaint Submitted",
-            description: `Registered under ${payload.ward} with ID ${id}.`,
-            date: today,
-            state: "completed",
+  // Atomically create Complaint + ComplaintPolicyState + ComplaintPolicyDecision in one transaction
+  // with P2002 collision retries so partial records can never persist.
+  let created: NonNullable<PrismaComplaintWithRelations> | null = null;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const id = await generateUniqueComplaintId(locationIdInput);
+    // Store ONE unified canonical ID as both `id` (Complaint ID) and `ticketCode` (Ticket/Tracking ID).
+    const ticketCode = id;
+    try {
+      created = await prisma.$transaction(async (tx) => {
+        const row = await tx.complaint.create({
+          data: {
+            id,
+            ticketCode,
+            title: payload.title,
+            description: payload.description,
+            category,
+            priority: payload.priority,
+            status: "Pending",
+            ward: payload.ward,
+            location: payload.location,
+            landmark: payload.landmark || null,
+            department,
+            lat: payload.coordinates.lat,
+            lng: payload.coordinates.lng,
+            submittedByUid: payload.submittedByUid || null,
+            submittedByName: payload.submittedByName || null,
+            submittedByEmail: payload.submittedByEmail || null,
+            verificationNote:
+              "Submitted by citizen. Resolution verification will open once the assigned department completes field action.",
+            createdAt: submittedAt,
+            evidence: {
+              create: payload.evidence.map((ev) => {
+                const sanitizedMeta = isProtectedOnIngest
+                  ? stripSensitiveEvidenceMetadata(ev.metadata)
+                  : ev.metadata;
+                return {
+                  fileName: ev.fileName,
+                  kind: ev.kind,
+                  sizeLabel: ev.sizeLabel,
+                  note: ev.note,
+                  mimeType: ev.mimeType ?? sanitizedMeta?.mimeType ?? null,
+                  previewDataUrl: ev.previewDataUrl ?? null,
+                  metadataJson: sanitizedMeta
+                    ? (sanitizedMeta as unknown as Prisma.InputJsonValue)
+                    : undefined,
+                };
+              }),
+            },
+            timeline: {
+              create: [
+                {
+                  stepOrder: 1,
+                  step: "Submitted",
+                  label: "Complaint Submitted",
+                  description: `Registered under ${payload.ward} with ID ${id}.`,
+                  date: today,
+                  state: "completed",
+                },
+                {
+                  stepOrder: 2,
+                  step: "Under Review",
+                  label: "Initial Triage & Routing",
+                  description: policy.needsHumanReview
+                    ? `Queued for human review (${department}).`
+                    : `Queued for review and routing to ${department}.`,
+                  date: today,
+                  state: "current",
+                },
+                {
+                  stepOrder: 3,
+                  step: "Related Check",
+                  label: "Nearby Incident Grouping",
+                  description: "System checks for related citizen reports in the same ward.",
+                  state: "upcoming",
+                },
+                {
+                  stepOrder: 4,
+                  step: "Department Action",
+                  label: "Field Inspection & Resolution",
+                  description: `${department} inspects the site and records corrective action.`,
+                  state: "upcoming",
+                },
+                {
+                  stepOrder: 5,
+                  step: "Verification",
+                  label: "Citizen Confirmation",
+                  description: "You will be asked to confirm whether the issue is resolved.",
+                  state: "upcoming",
+                },
+              ],
+            },
           },
-          {
-            stepOrder: 2,
-            step: "Under Review",
-            label: "Initial Triage & Routing",
-            description: policy.needsHumanReview
-              ? `Queued for human review (${department}).`
-              : `Queued for review and routing to ${department}.`,
-            date: today,
-            state: "current",
+          include: {
+            evidence: { orderBy: { createdAt: "asc" } },
+            timeline: { orderBy: { stepOrder: "asc" } },
+            policyState: {
+              select: { sensitive: true, identityHiding: true, taluka: true },
+            },
           },
-          {
-            stepOrder: 3,
-            step: "Related Check",
-            label: "Nearby Incident Grouping",
-            description: "System checks for related citizen reports in the same ward.",
-            state: "upcoming",
-          },
-          {
-            stepOrder: 4,
-            step: "Department Action",
-            label: "Field Inspection & Resolution",
-            description: `${department} inspects the site and records corrective action.`,
-            state: "upcoming",
-          },
-          {
-            stepOrder: 5,
-            step: "Verification",
-            label: "Citizen Confirmation",
-            description: "You will be asked to confirm whether the issue is resolved.",
-            state: "upcoming",
-          },
-        ],
-      },
-    },
-    include: {
-      evidence: { orderBy: { createdAt: "asc" } },
-      timeline: { orderBy: { stepOrder: "asc" } },
-      policyState: {
-        select: { sensitive: true, identityHiding: true, taluka: true },
-      },
-    },
-  });
+        });
+
+        await persistPolicyStateInTx(tx, {
+          complaintId: row.id,
+          submittedAt,
+          policy,
+          answersJson: payload.answersJson,
+        });
+
+        return row;
+      });
+      break;
+    } catch (err) {
+      if (isUniqueCollision(err) && attempt < 4) continue;
+      throw err;
+    }
+  }
+
+  if (!created) {
+    throw new Error("Failed to create complaint after unique ID collision retries.");
+  }
 
   const intelligence = await runComplaintIntelligencePipeline({
     complaintId: created.id,
@@ -391,6 +521,7 @@ export async function createComplaintWithIntelligenceInDb(
     submittedAt,
     policy,
     answersJson: payload.answersJson,
+    policyAlreadyPersisted: true,
   });
 
   await emitCitizenAndOutboxNotifications({
@@ -463,6 +594,7 @@ export async function deleteComplaintFromDb(
         select: {
           duplicateSources: { where: { status: "CONFIRMED" } },
           duplicateTargets: { where: { status: "CONFIRMED" } },
+          aiAuditLogs: true,
         },
       },
     },
@@ -477,7 +609,8 @@ export async function deleteComplaintFromDb(
   const isUnlinked =
     existing.incidentLinks.length === 0 &&
     existing._count.duplicateSources === 0 &&
-    existing._count.duplicateTargets === 0;
+    existing._count.duplicateTargets === 0 &&
+    existing._count.aiAuditLogs === 0;
 
   if (isPending && isUnlinked) {
     await prisma.complaint.delete({ where: { id: existing.id } });

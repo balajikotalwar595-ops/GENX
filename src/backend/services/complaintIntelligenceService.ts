@@ -603,6 +603,75 @@ interface DuplicateCandidateRow {
   cosineDistance: number;
 }
 
+export async function persistPolicyStateInTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    complaintId: string;
+    submittedAt: Date;
+    policy: PolicyEvaluationResult;
+    answersJson?: Record<string, unknown>;
+  },
+): Promise<void> {
+  if (!params.policy.policyVersion) return;
+
+  await tx.complaintPolicyState.create({
+    data: {
+      complaintId: params.complaintId,
+      categoryId: params.policy.categoryId,
+      taluka: params.policy.taluka,
+      policyVersion: params.policy.policyVersion,
+      departmentId: params.policy.departmentId,
+      departmentName: params.policy.departmentName,
+      assignee: params.policy.assignee,
+      slaDays: params.policy.slaDays,
+      dueAt: params.policy.dueAt,
+      needsHumanReview: params.policy.needsHumanReview,
+      sensitive: params.policy.sensitive,
+      identityHiding: params.policy.identityHiding,
+      autoResolutionAllowed: params.policy.autoResolutionAllowed,
+      escalationLevel: params.policy.escalationLevel,
+      supervisorEscalationHours: params.policy.supervisorEscalationHours,
+      seniorEscalationHours: params.policy.seniorEscalationHours,
+      evidenceMode: params.policy.evidenceMode,
+      requiredFields: params.policy.requiredFields,
+      answersJson: params.answersJson
+        ? (params.answersJson as Prisma.InputJsonValue)
+        : undefined,
+      missingOrInvalidFields: params.policy.missingOrInvalidFields,
+      originalSubmittedAt: params.submittedAt,
+      requiresHumanIntervention: false,
+      reviewReason: params.policy.reviewReason,
+    },
+  });
+
+  await tx.complaintPolicyDecision.create({
+    data: {
+      complaintId: params.complaintId,
+      policyVersion: params.policy.policyVersion,
+      previousPolicyVersion: null,
+      triggerEvent: "INITIAL_EVALUATION",
+      departmentId: params.policy.departmentId,
+      departmentName: params.policy.departmentName,
+      assignee: params.policy.assignee,
+      slaDays: params.policy.slaDays,
+      dueAt: params.policy.dueAt,
+      previousDueAt: null,
+      needsHumanReview: params.policy.needsHumanReview,
+      sensitive: params.policy.sensitive,
+      identityHiding: params.policy.identityHiding,
+      autoResolutionAllowed: params.policy.autoResolutionAllowed,
+      escalationLevel: 0,
+      previousEscalationLevel: null,
+      supervisorEscalationHours: params.policy.supervisorEscalationHours,
+      seniorEscalationHours: params.policy.seniorEscalationHours,
+      evidenceMode: params.policy.evidenceMode,
+      requiredFields: params.policy.requiredFields,
+      missingOrInvalidFields: params.policy.missingOrInvalidFields,
+      reason: params.policy.reviewReason,
+    },
+  });
+}
+
 export async function runComplaintIntelligencePipeline(params: {
   complaintId: string;
   title: string;
@@ -614,6 +683,7 @@ export async function runComplaintIntelligencePipeline(params: {
   submittedAt: Date;
   policy: PolicyEvaluationResult;
   answersJson?: Record<string, unknown>;
+  policyAlreadyPersisted?: boolean;
 }): Promise<ComplaintIntelligenceOutput> {
   const prisma = getPrisma();
   const pool = getPgPool();
@@ -623,64 +693,16 @@ export async function runComplaintIntelligencePipeline(params: {
   const timeWindowDays = getDuplicateTimeWindowDays();
   const auditActions: string[] = [];
 
-  // 1. Save ComplaintPolicyState + initial ComplaintPolicyDecision (if active policy exists)
-  if (params.policy.policyVersion) {
-    await prisma.complaintPolicyState.create({
-      data: {
+  // 1. Save ComplaintPolicyState + initial ComplaintPolicyDecision (unless already written atomically with Complaint)
+  if (!params.policyAlreadyPersisted && params.policy.policyVersion) {
+    await prisma.$transaction((tx) =>
+      persistPolicyStateInTx(tx, {
         complaintId: params.complaintId,
-        categoryId: params.policy.categoryId,
-        taluka: params.policy.taluka,
-        policyVersion: params.policy.policyVersion,
-        departmentId: params.policy.departmentId,
-        departmentName: params.policy.departmentName,
-        assignee: params.policy.assignee,
-        slaDays: params.policy.slaDays,
-        dueAt: params.policy.dueAt,
-        needsHumanReview: params.policy.needsHumanReview,
-        sensitive: params.policy.sensitive,
-        identityHiding: params.policy.identityHiding,
-        autoResolutionAllowed: params.policy.autoResolutionAllowed,
-        escalationLevel: params.policy.escalationLevel,
-        supervisorEscalationHours: params.policy.supervisorEscalationHours,
-        seniorEscalationHours: params.policy.seniorEscalationHours,
-        evidenceMode: params.policy.evidenceMode,
-        requiredFields: params.policy.requiredFields,
-        answersJson: params.answersJson
-          ? (params.answersJson as Prisma.InputJsonValue)
-          : undefined,
-        missingOrInvalidFields: params.policy.missingOrInvalidFields,
-        originalSubmittedAt: params.submittedAt,
-        requiresHumanIntervention: false,
-        reviewReason: params.policy.reviewReason,
-      },
-    });
-
-    await prisma.complaintPolicyDecision.create({
-      data: {
-        complaintId: params.complaintId,
-        policyVersion: params.policy.policyVersion,
-        previousPolicyVersion: null,
-        triggerEvent: "INITIAL_EVALUATION",
-        departmentId: params.policy.departmentId,
-        departmentName: params.policy.departmentName,
-        assignee: params.policy.assignee,
-        slaDays: params.policy.slaDays,
-        dueAt: params.policy.dueAt,
-        previousDueAt: null,
-        needsHumanReview: params.policy.needsHumanReview,
-        sensitive: params.policy.sensitive,
-        identityHiding: params.policy.identityHiding,
-        autoResolutionAllowed: params.policy.autoResolutionAllowed,
-        escalationLevel: 0,
-        previousEscalationLevel: null,
-        supervisorEscalationHours: params.policy.supervisorEscalationHours,
-        seniorEscalationHours: params.policy.seniorEscalationHours,
-        evidenceMode: params.policy.evidenceMode,
-        requiredFields: params.policy.requiredFields,
-        missingOrInvalidFields: params.policy.missingOrInvalidFields,
-        reason: params.policy.reviewReason,
-      },
-    });
+        submittedAt: params.submittedAt,
+        policy: params.policy,
+        answersJson: params.answersJson,
+      }),
+    );
   }
 
   await writeAuditLog({

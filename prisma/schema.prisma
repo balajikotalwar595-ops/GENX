@@ -51,7 +51,9 @@ model Complaint {
 
   @@index([status])
   @@index([category])
+  @@index([submittedByUid])
   @@index([submittedByEmail])
+  @@index([workflowStatus])
   @@index([createdAt])
 }
 
@@ -328,6 +330,7 @@ model AiChatSession {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
+  @@index([userUid, updatedAt])
   @@index([userEmail])
   @@index([updatedAt])
 }

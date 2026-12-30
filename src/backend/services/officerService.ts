@@ -131,27 +131,137 @@ function computeSlaMeta(
   };
 }
 
-async function fetchComplaintsWithRelations() {
+const OFFICER_EVIDENCE_SUMMARY_SELECT = {
+  id: true,
+  fileName: true,
+  kind: true,
+  sizeLabel: true,
+  note: true,
+  mimeType: true,
+  metadataJson: true,
+} as const;
+
+function encodeOfficerCursor(createdAt: Date, id: string): string {
+  return Buffer.from(JSON.stringify({ c: createdAt.toISOString(), i: id }), "utf8").toString(
+    "base64url",
+  );
+}
+
+function decodeOfficerCursor(raw?: string | null): { createdAt: Date; id: string } | null {
+  if (!raw || typeof raw !== "string" || raw.length > 256) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
+      c?: unknown;
+      i?: unknown;
+    };
+    if (typeof parsed.c !== "string" || typeof parsed.i !== "string" || !parsed.i.trim()) {
+      return null;
+    }
+    const dt = new Date(parsed.c);
+    if (!Number.isFinite(dt.getTime())) return null;
+    return { createdAt: dt, id: parsed.i.trim() };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchComplaintsWithRelations(options?: {
+  cursor?: string | null;
+  limit?: number;
+  includeAllOpen?: boolean;
+}) {
   const prisma = getPrisma();
-  return prisma.complaint.findMany({
-    orderBy: { createdAt: "desc" },
-    take: 200,
-    include: {
-      evidence: { orderBy: { createdAt: "asc" } },
-      timeline: { orderBy: { stepOrder: "asc" } },
-      policyState: {
-        select: {
-          sensitive: true,
-          identityHiding: true,
-          taluka: true,
-          categoryId: true,
-        },
+  const include = {
+    // Exclude previewDataUrl from list/overview queries; load images only on single-case detail.
+    evidence: {
+      orderBy: { createdAt: "asc" as const },
+      select: OFFICER_EVIDENCE_SUMMARY_SELECT,
+    },
+    timeline: { orderBy: { stepOrder: "asc" as const } },
+    policyState: {
+      select: {
+        sensitive: true,
+        identityHiding: true,
+        taluka: true,
+        categoryId: true,
       },
     },
+  };
+
+  if (options?.includeAllOpen) {
+    // Paginate open complaints in batches so old open cases NEVER disappear past row 200.
+    const openRows = [];
+    let lastOpen: { createdAt: Date; id: string } | null = null;
+    for (let batch = 0; batch < 20; batch += 1) {
+      const chunk: Array<{ createdAt: Date; id: string }> = await prisma.complaint.findMany({
+        where: {
+          status: { notIn: ["Resolved", "Rejected", "Withdrawn"] },
+          ...(lastOpen
+            ? {
+                OR: [
+                  { createdAt: { lt: lastOpen.createdAt } },
+                  { AND: [{ createdAt: lastOpen.createdAt }, { id: { lt: lastOpen.id } }] },
+                ],
+              }
+            : {}),
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 100,
+        include,
+      });
+      openRows.push(...chunk);
+      if (chunk.length < 100) break;
+      lastOpen = { createdAt: chunk[chunk.length - 1].createdAt, id: chunk[chunk.length - 1].id };
+    }
+
+    const closedRows = await prisma.complaint.findMany({
+      where: { status: { in: ["Resolved", "Rejected", "Withdrawn"] } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 100,
+      include,
+    });
+
+    const merged = [...openRows, ...closedRows] as unknown as Array<
+      Awaited<ReturnType<typeof prisma.complaint.findMany<{ include: typeof include }>>>[number]
+    >;
+    merged.sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id),
+    );
+    return merged;
+  }
+
+  const limit = Math.max(1, Math.min(100, options?.limit ?? 50));
+  const decoded = decodeOfficerCursor(options?.cursor);
+  return prisma.complaint.findMany({
+    where: decoded
+      ? {
+          OR: [
+            { createdAt: { lt: decoded.createdAt } },
+            { AND: [{ createdAt: decoded.createdAt }, { id: { lt: decoded.id } }] },
+          ],
+        }
+      : undefined,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit,
+    include,
   });
 }
 
-type DbComplaintRow = Awaited<ReturnType<typeof fetchComplaintsWithRelations>>[number];
+type DbComplaintRow = Omit<
+  Awaited<ReturnType<typeof fetchComplaintsWithRelations>>[number],
+  "evidence"
+> & {
+  evidence: Array<{
+    id: string;
+    fileName: string;
+    kind: string;
+    sizeLabel: string;
+    note: string;
+    mimeType: string | null;
+    previewDataUrl?: string | null;
+    metadataJson: unknown;
+  }>;
+};
 
 function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
   const priority = (row.priority as ComplaintPriority) || "Medium";
@@ -343,6 +453,51 @@ function buildIncidentsAndAnnotate(grievances: OfficerGrievanceItem[]): OfficerI
   return incidents;
 }
 
+export async function getOfficerGrievancesPageFromDb(options?: {
+  cursor?: string | null;
+  limit?: number;
+}): Promise<{ grievances: OfficerGrievanceItem[]; nextCursor: string | null }> {
+  const prisma = getPrisma();
+  const limit = Math.max(1, Math.min(100, options?.limit ?? 50));
+  const decoded = decodeOfficerCursor(options?.cursor);
+
+  const rows = await prisma.complaint.findMany({
+    where: decoded
+      ? {
+          OR: [
+            { createdAt: { lt: decoded.createdAt } },
+            { AND: [{ createdAt: decoded.createdAt }, { id: { lt: decoded.id } }] },
+          ],
+        }
+      : undefined,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit + 1,
+    include: {
+      evidence: {
+        orderBy: { createdAt: "asc" },
+        select: OFFICER_EVIDENCE_SUMMARY_SELECT,
+      },
+      timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: {
+        select: {
+          sensitive: true,
+          identityHiding: true,
+          taluka: true,
+          categoryId: true,
+        },
+      },
+    },
+  });
+
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const last = pageRows[pageRows.length - 1];
+  return {
+    grievances: pageRows.map((r) => mapDbRowToOfficerGrievance(r as unknown as DbComplaintRow)),
+    nextCursor: hasMore && last ? encodeOfficerCursor(last.createdAt, last.id) : null,
+  };
+}
+
 export async function getOfficerGrievancesFromDb(): Promise<{
   grievances: OfficerGrievanceItem[];
   incidents: OfficerIncidentItem[];
@@ -350,7 +505,7 @@ export async function getOfficerGrievancesFromDb(): Promise<{
 }> {
   const prisma = getPrisma();
   const [rawRows, dbIncidents] = await Promise.all([
-    fetchComplaintsWithRelations(),
+    fetchComplaintsWithRelations({ includeAllOpen: true }),
     prisma.incident.findMany({
       orderBy: { createdAt: "desc" },
       include: {
@@ -431,9 +586,54 @@ export async function getOfficerGrievancesFromDb(): Promise<{
 export async function getOfficerGrievanceByIdFromDb(
   idOrTicket: string,
 ): Promise<OfficerGrievanceItem | null> {
-  const { grievances } = await getOfficerGrievancesFromDb();
-  const q = idOrTicket.trim().toLowerCase();
-  return grievances.find((g) => g.id.toLowerCase() === q) ?? null;
+  const prisma = getPrisma();
+  const q = idOrTicket.trim();
+  if (!q) return null;
+
+  // Single-case query loads previewDataUrl only on detail view (never in list/overview queries).
+  const row = await prisma.complaint.findFirst({
+    where: {
+      OR: [
+        { id: { equals: q, mode: "insensitive" } },
+        { ticketCode: { equals: q, mode: "insensitive" } },
+      ],
+    },
+    include: {
+      evidence: { orderBy: { createdAt: "asc" } },
+      timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: {
+        select: {
+          sensitive: true,
+          identityHiding: true,
+          taluka: true,
+          categoryId: true,
+        },
+      },
+      incidentLinks: {
+        select: {
+          incidentId: true,
+          incident: {
+            select: {
+              complaints: {
+                select: { complaintId: true },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!row) return null;
+  const item = mapDbRowToOfficerGrievance(row as unknown as DbComplaintRow);
+  const firstLink = row.incidentLinks[0];
+  if (firstLink) {
+    item.incidentRef = firstLink.incidentId;
+    item.relatedIds = firstLink.incident.complaints
+      .map((c) => c.complaintId)
+      .filter((cid) => cid !== row.id);
+  }
+  return item;
 }
 
 export async function getOfficerIncidentByIdFromDb(incidentId: string): Promise<{

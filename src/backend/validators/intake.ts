@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INTAKE_LIMITS, MAX_AI_QUESTIONS } from "@/backend/config/temporaryIntakePolicy";
+import { validateImageDataUrlMagicBytes } from "@/backend/security/fileMagic";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
 
 export const intakeLocaleSchema = z.enum(["en", "hi", "mr"]);
@@ -67,7 +68,10 @@ export const intakeImageAttachmentSchema = z
     dataUrl: z
       .string()
       .regex(/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/, "Invalid image data URL.")
-      .max(550_000),
+      .max(550_000)
+      .refine(validateImageDataUrlMagicBytes, {
+        message: "Image content does not match declared JPEG, PNG, or WebP signature.",
+      }),
     aiVerdict: z.string().max(40).optional(),
   })
   .strict();

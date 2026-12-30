@@ -38,7 +38,31 @@ export async function decideDuplicateSuggestion(params: {
   const cleanNote = params.note?.trim().slice(0, 500) || null;
   const now = new Date();
 
-  const txResult = await prisma.$transaction(async (tx) => {
+  const isUniqueCollision = (err: unknown): boolean =>
+    Boolean(
+      err &&
+        typeof err === "object" &&
+        "code" in err &&
+        (err as { code?: unknown }).code === "P2002",
+    );
+
+  // Retry up to 5 times on unique constraint (P2002) collision when generating INC-YYYY-XXXX IDs.
+  let txResult: Awaited<ReturnType<typeof runDecisionTx>> | undefined;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      txResult = await runDecisionTx();
+      break;
+    } catch (err) {
+      if (isUniqueCollision(err) && attempt < 4) continue;
+      throw err;
+    }
+  }
+  if (!txResult) {
+    throw new Error("Failed to commit duplicate decision after retries.");
+  }
+
+  async function runDecisionTx() {
+  return prisma.$transaction(async (tx) => {
     const suggestion = await tx.duplicateSuggestion.findUnique({
       where: { id: params.suggestionId },
       include: {
@@ -241,6 +265,7 @@ export async function decideDuplicateSuggestion(params: {
       },
     };
   });
+  }
 
   if (txResult.status === "CONFIRMED" && txResult.incidentId && "_notify" in txResult && txResult._notify) {
     const owners = await prisma.complaint.findMany({

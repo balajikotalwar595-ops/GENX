@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
 import { stripControlChars } from "@/backend/security/apiGuard";
+import { validateImageDataUrlMagicBytes } from "@/backend/security/fileMagic";
 
 const CATEGORY_VALUES = COMPLAINT_CATEGORIES as readonly [string, ...string[]];
 
@@ -122,6 +123,9 @@ export const evidenceInputSchema = z
       .string()
       .regex(/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/)
       .max(500_000)
+      .refine(validateImageDataUrlMagicBytes, {
+        message: "Image content does not match declared JPEG, PNG, or WebP signature.",
+      })
       .optional(),
     metadata: evidenceMetadataSchema.optional(),
   })
@@ -176,7 +180,15 @@ export const createComplaintSchema = z
       .pipe(z.string().max(80))
       .optional()
       .or(z.literal("")),
-    answersJson: z.record(z.string(), z.unknown()).optional(),
+    answersJson: z
+      .record(
+        z.string().min(1).max(64),
+        z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()]),
+      )
+      .refine((obj) => Object.keys(obj).length <= 25, {
+        message: "At most 25 policy answers are allowed.",
+      })
+      .optional(),
   })
   .strict();
 

@@ -341,10 +341,20 @@ export async function runProactiveSlaSweep(params: { actor: string }): Promise<S
     const isProtected = Boolean(ps.sensitive || ps.identityHiding || !ps.autoResolutionAllowed);
 
     if (snap.reminderDue) {
-      await prisma.complaintPolicyState.update({
-        where: { complaintId: c.id },
+      // Atomic conditional claim prevents duplicate reminders when sweeps run concurrently.
+      const claimed = await prisma.complaintPolicyState.updateMany({
+        where: { complaintId: c.id, slaReminderSentAt: null },
         data: { slaReminderSentAt: new Date() },
       });
+      if (claimed.count !== 1) {
+        items.push({
+          complaintId: c.id,
+          action: "NO_ACTION",
+          remainingHours: snap.remainingHours,
+          escalationLevel: snap.escalationLevel,
+        });
+        continue;
+      }
       if (isProtected) {
         skippedProtected += 1;
       }
