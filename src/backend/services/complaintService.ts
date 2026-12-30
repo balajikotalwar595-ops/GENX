@@ -131,12 +131,57 @@ function mapComplaintToDetail(
   };
 }
 
-export async function listComplaintsFromDb(email?: string): Promise<ComplaintDetail[]> {
+export async function getComplaintOwnership(idOrTicket: string): Promise<{
+  id: string;
+  submittedByUid: string | null;
+  submittedByEmail: string | null;
+} | null> {
   const prisma = getPrisma();
+  const cleaned = idOrTicket.trim();
+  if (!cleaned) return null;
+
+  const exact = await prisma.complaint.findFirst({
+    where: {
+      OR: [
+        { id: { equals: cleaned, mode: "insensitive" } },
+        { ticketCode: { equals: cleaned, mode: "insensitive" } },
+      ],
+    },
+    select: { id: true, submittedByUid: true, submittedByEmail: true },
+  });
+  if (exact) return exact;
+
+  return prisma.complaint.findFirst({
+    where: {
+      OR: [
+        { id: { contains: cleaned, mode: "insensitive" } },
+        { ticketCode: { contains: cleaned, mode: "insensitive" } },
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, submittedByUid: true, submittedByEmail: true },
+  });
+}
+
+export async function listComplaintsFromDb(filter?: {
+  uid?: string;
+  email?: string;
+}): Promise<ComplaintDetail[]> {
+  const prisma = getPrisma();
+  const clauses: Array<Record<string, unknown>> = [];
+  if (filter?.uid?.trim()) {
+    clauses.push({ submittedByUid: filter.uid.trim() });
+  }
+  if (filter?.email?.trim()) {
+    clauses.push({
+      submittedByEmail: { equals: filter.email.trim(), mode: "insensitive" },
+    });
+  }
+  const where =
+    clauses.length === 0 ? undefined : clauses.length === 1 ? clauses[0] : { OR: clauses };
+
   const rows = await prisma.complaint.findMany({
-    where: email
-      ? { submittedByEmail: { equals: email.trim(), mode: "insensitive" } }
-      : undefined,
+    where,
     orderBy: { createdAt: "desc" },
     take: 200,
     include: {

@@ -81,7 +81,7 @@ function isSameValue(field: IntakeFieldKey, current: IntakeDraft, incoming: stri
 
 export default function ComplaintIntakeShell() {
   const { t } = useI18n();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, sessionReady } = useAuth();
   const [mode, setMode] = useState<IntakeMode>("ai");
   const [shared, setShared] = useState<SharedDraftState>(createInitialSharedState);
   const [geoCoords, setGeoCoords] = useState<GeoCoordinates | null>(null);
@@ -129,15 +129,14 @@ export default function ComplaintIntakeShell() {
 
   // Load saved AI chat history from PostgreSQL on mount / auth change.
   const refreshSessions = useCallback(async () => {
-    if (!user?.email) {
+    if (!sessionReady || !user) {
       setArchivedSessions([]);
       setLoadingHistory(false);
       return;
     }
     setLoadingHistory(true);
     try {
-      const qs = `?email=${encodeURIComponent(user.email)}`;
-      const res = await fetch(`/api/intake/sessions${qs}`, { cache: "no-store" });
+      const res = await fetch("/api/intake/sessions", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as { sessions?: LocalArchivedChat[] };
       if (Array.isArray(data.sessions)) {
@@ -148,7 +147,7 @@ export default function ComplaintIntakeShell() {
     } finally {
       setLoadingHistory(false);
     }
-  }, [user?.email]);
+  }, [sessionReady, user]);
 
   useEffect(() => {
     void refreshSessions();
@@ -156,7 +155,7 @@ export default function ComplaintIntakeShell() {
 
   // Auto-save active conversation to PostgreSQL whenever messages or draft update.
   useEffect(() => {
-    if (messages.length === 0) return;
+    if (messages.length === 0 || !sessionReady || !user) return;
 
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {

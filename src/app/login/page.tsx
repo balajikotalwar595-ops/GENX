@@ -85,7 +85,7 @@ function GoogleIcon() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, loading: authLoading, logout } = useAuth();
+  const { user, loading: authLoading, syncServerSession, logout } = useAuth();
   const [role, setRole] = useState<UserRole>("citizen");
   const [nextPath, setNextPath] = useState<string | null>(null);
   const [mode, setMode] = useState<AuthMode>("login");
@@ -123,7 +123,16 @@ export default function LoginPage() {
     }
   }, []);
 
-  const redirectToPortal = (): void => {
+  const redirectToPortal = async (signedInUser?: typeof user): Promise<void> => {
+    if (signedInUser) {
+      const serverRole = await syncServerSession(signedInUser);
+      if (role === "officer" && serverRole !== "OFFICER") {
+        setError(
+          "Your account is signed in, but is not on the server-side officer allowlist (OFFICER_ALLOWED_EMAILS) or your email is unverified.",
+        );
+        return;
+      }
+    }
     try {
       localStorage.setItem("nextciv-role", role);
     } catch {
@@ -138,15 +147,18 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
+      let signedInUser;
       if (isSignup) {
         const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
         if (name.trim()) {
           await updateProfile(credential.user, { displayName: name.trim() });
         }
+        signedInUser = credential.user;
       } else {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+        signedInUser = credential.user;
       }
-      redirectToPortal();
+      await redirectToPortal(signedInUser);
     } catch (err) {
       setError(getFirebaseErrorMessage(err));
     } finally {
@@ -158,8 +170,8 @@ export default function LoginPage() {
     setError(null);
     setGoogleLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider);
-      redirectToPortal();
+      const credential = await signInWithPopup(auth, googleProvider);
+      await redirectToPortal(credential.user);
     } catch (err) {
       setError(getFirebaseErrorMessage(err));
     } finally {

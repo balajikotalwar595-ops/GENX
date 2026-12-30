@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import { requireOfficer } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   safeParseJson,
@@ -33,6 +34,9 @@ interface RouteContext {
 export async function POST(request: NextRequest, context: RouteContext) {
   const limited = checkRateLimit(request, "officer-duplicate-decision", 40, 60_000);
   if (limited) return limited;
+
+  const auth = await requireOfficer(request);
+  if (!auth.ok) return auth.response;
 
   const { suggestionId } = await context.params;
   const safeId = sanitizeRouteId(suggestionId);

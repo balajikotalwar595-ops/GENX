@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getVerifiedServerSession } from "@/backend/auth/firebaseAuth";
 import OfficerShell from "@/components/officer/OfficerShell";
 import PageHeader from "@/components/ui/PageHeader";
 import OfficerAnalytics from "@/components/officer/OfficerAnalytics";
@@ -15,6 +16,9 @@ export const metadata: Metadata = {
 };
 
 export default async function OfficerReportsPage() {
+  const session = await getVerifiedServerSession();
+  if (!session || session.role !== "OFFICER") return null;
+
   const { grievances } = await getOfficerGrievancesFromDb();
   const verificationQueue = buildVerificationQueue(grievances);
   const trendData = buildTrendData(grievances);

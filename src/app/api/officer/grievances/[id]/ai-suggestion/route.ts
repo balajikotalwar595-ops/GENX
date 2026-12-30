@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { requireOfficer } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   sanitizeRouteId,
@@ -24,6 +25,9 @@ interface RouteContext {
 export async function POST(request: NextRequest, context: RouteContext) {
   const limited = checkRateLimit(request, "officer-ai-suggestion", 10, 60_000);
   if (limited) return limited;
+
+  const auth = await requireOfficer(request);
+  if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   const safeId = sanitizeRouteId(id);

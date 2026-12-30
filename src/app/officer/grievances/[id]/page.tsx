@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { getVerifiedServerSession } from "@/backend/auth/firebaseAuth";
 import OfficerShell from "@/components/officer/OfficerShell";
 import OfficerCaseDetailView from "@/components/officer/OfficerCaseDetailView";
 import type { SerializedOfficerIntelligence } from "@/components/officer/OfficerIntelligencePanel";
@@ -17,6 +18,9 @@ export default async function OfficerGrievanceDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const session = await getVerifiedServerSession();
+  if (!session || session.role !== "OFFICER") return null;
+
   const { id } = await params;
   const decodedId = decodeURIComponent(id);
   const [grievance, rawIntel] = await Promise.all([
