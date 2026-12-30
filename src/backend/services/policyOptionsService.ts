@@ -114,3 +114,25 @@ export async function getActivePolicyOptions(): Promise<PolicyOptionsPayload> {
     talukas: Array.from(talukaSet).sort((a, b) => a.localeCompare(b)),
   };
 }
+
+/**
+ * Server-only lookup returning active policy category IDs that require sensitive
+ * or identity-hiding handling so external LLM calls can be short-circuited.
+ */
+export async function getProtectedPolicyCategoryIds(): Promise<Set<string>> {
+  const prisma = getPrisma();
+  const activeVersion = await prisma.policyVersion.findFirst({
+    where: { isActive: true },
+    orderBy: { activatedAt: "desc" },
+    select: { version: true },
+  });
+  if (!activeVersion) return new Set();
+  const rows = await prisma.policyCategory.findMany({
+    where: {
+      policyVersion: activeVersion.version,
+      OR: [{ sensitive: true }, { identityHiding: true }],
+    },
+    select: { categoryId: true },
+  });
+  return new Set(rows.map((r) => r.categoryId.trim().toUpperCase()));
+}

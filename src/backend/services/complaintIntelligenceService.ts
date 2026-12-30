@@ -716,6 +716,52 @@ export async function runComplaintIntelligencePipeline(params: {
     timeWindowDays,
   };
 
+  // Hard privacy gate: NEVER call external Gemini embedding on sensitive or identityHiding cases.
+  if (params.policy.sensitive || params.policy.identityHiding) {
+    params.policy.needsHumanReview = true;
+    if (params.policy.policyVersion) {
+      await prisma.complaintPolicyState.update({
+        where: { complaintId: params.complaintId },
+        data: {
+          needsHumanReview: true,
+          lastEvaluatedAt: new Date(),
+        },
+      });
+    }
+
+    await writeAuditLog({
+      complaintId: params.complaintId,
+      action: "EMBEDDING_SKIPPED_SENSITIVE",
+      model: null,
+      policyVersion: params.policy.policyVersion,
+      reasoning:
+        "Skipped external Gemini embedding and vector similarity search because policy marks this complaint sensitive or identity-hiding. Human review preserved.",
+      traceId,
+      metadata: {
+        sensitive: params.policy.sensitive,
+        identityHiding: params.policy.identityHiding,
+        needsHumanReview: true,
+        externalEmbeddingCalled: false,
+      },
+    });
+    auditActions.push("EMBEDDING_SKIPPED_SENSITIVE");
+
+    return {
+      policyState: params.policy,
+      similarCases: [],
+      duplicateSuggestions: [],
+      aiStatus: {
+        status: "ok",
+        traceId,
+        model: "none",
+        reason: "EMBEDDING_SKIPPED_SENSITIVE",
+        duplicateThreshold: minSimilarity,
+        timeWindowDays,
+      },
+      auditActions,
+    };
+  }
+
   try {
     const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
     if (!apiKey) {
@@ -741,6 +787,7 @@ export async function runComplaintIntelligencePipeline(params: {
         google: buildGoogleEmbeddingOptions(modelId, "document"),
       },
       maxRetries: 1,
+      abortSignal: AbortSignal.timeout(20_000),
     });
 
     const vectorLiteral = toPgVectorLiteral(embedding);

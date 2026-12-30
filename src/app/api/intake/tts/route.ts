@@ -1,6 +1,7 @@
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { requireAuth } from "@/backend/auth/firebaseAuth";
 import { EDGE_TTS_VOICES, INTAKE_LIMITS } from "@/backend/config/temporaryIntakePolicy";
+import { redactPiiForLlm } from "@/backend/security/piiRedactor";
 import { checkRateLimit, getClientIp } from "@/backend/security/rateLimit";
 import { intakeTtsRequestSchema } from "@/backend/validators/intake";
 
@@ -130,9 +131,9 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const { locale, text } = validated.data;
-  // Strictly derive voice from locale allowlist — never accept arbitrary voice names from client.
+  // Strictly derive voice from locale allowlist and redact PII (including Devanagari digits/names) before Edge TTS.
   const voice = EDGE_TTS_VOICES[locale];
-  const safeText = escapeXml(text.trim());
+  const safeText = escapeXml(redactPiiForLlm(text.trim()));
 
   // Retry once on transient Edge TTS WebSocket connection timeouts.
   let lastErrorName = "UnknownError";

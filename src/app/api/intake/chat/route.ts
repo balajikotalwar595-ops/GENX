@@ -1,12 +1,15 @@
 import crypto from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, generateText, streamText } from "ai";
+import { getPrisma } from "@/backend/database/prisma";
 import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { requireAuth } from "@/backend/auth/firebaseAuth";
 import {
+  EMERGENCY_COPY,
   INTAKE_LIMITS,
   MAX_AI_QUESTIONS,
   isGreetingOnlyConversation,
+  isSimpleGreeting,
 } from "@/backend/config/temporaryIntakePolicy";
 import { redactPiiForLlm } from "@/backend/security/piiRedactor";
 import { checkRateLimit, getClientIp } from "@/backend/security/rateLimit";
@@ -17,7 +20,10 @@ import {
 } from "@/backend/services/intakePolicyGate";
 import { buildIntakeSystemPrompt, buildUntrustedMessages } from "@/backend/services/intakePrompt";
 import { buildRequestLocationToolEvent } from "@/backend/services/intakeTools";
-import { getActivePolicyOptions } from "@/backend/services/policyOptionsService";
+import {
+  getActivePolicyOptions,
+  getProtectedPolicyCategoryIds,
+} from "@/backend/services/policyOptionsService";
 import {
   aiIntakeLlmOutputSchema,
   aiIntakeLlmRawOutputSchema,
@@ -57,6 +63,12 @@ export const dynamic = "force-dynamic";
 function encodeNdjson(event: IntakeStreamEvent): Uint8Array {
   return new TextEncoder().encode(`${JSON.stringify(event)}\n`);
 }
+
+const SENSITIVE_WITHHELD_COPY: Record<"en" | "hi" | "mr", string> = {
+  en: "If there is any immediate danger or life-safety emergency, please call 112 right away. To protect your privacy, sensitive details and attached photos were not sent to external AI and your report has been flagged for priority human officer review. Please review the form fields and submit directly.",
+  hi: "यदि तुरंत कोई जान-माल का खतरा या आपात स्थिति है, तो कृपया अभी 112 पर कॉल करें। आपकी गोपनीयता की सुरक्षा के लिए संवेदनशील विवरण और संलग्न फ़ोटो बाहरी AI मॉडल को नहीं भेजे गए हैं और आपकी शिकायत को प्राथमिकता के साथ मानव अधिकारी समीक्षा हेतु चिह्नित किया गया है। कृपया फ़ॉर्म जाँचकर सीधे सबमिट करें।",
+  mr: "जर तातडीचा धोका किंवा जीवित-सुरक्षेची आणीबाणी असेल, तर कृपया आत्ताच 112 वर कॉल करा. तुमच्या गोपनीयतेच्या संरक्षणासाठी संवेदनशील तपशील आणि जोडलेले फोटो बाह्य AI मॉडेलकडे पाठवले गेले नाहीत आणि तुमची तक्रार प्राधान्याने मानवी अधिकारी तपासणीसाठी चिन्हांकित केली आहे. कृपया फॉर्म तपासून थेट सबमिट करा.",
+};
 
 function emptyPolicy() {
   return {
@@ -290,6 +302,128 @@ export async function POST(request: Request): Promise<Response> {
   const rawUserTexts = messages.filter((m) => m.role === "user").map((m) => m.content);
   const preCheckPolicy = evaluateEmergencyOnly(rawUserTexts, locale);
 
+  let protectedCategorySelected = false;
+  if (currentDraft?.categoryId?.trim()) {
+    try {
+      const protectedSet = await getProtectedPolicyCategoryIds();
+      protectedCategorySelected = protectedSet.has(currentDraft.categoryId.trim().toUpperCase());
+    } catch {
+      // ignore transient DB lookup failure; deterministic regex preCheckPolicy still runs
+    }
+  }
+
+  // HARD PRIVACY & SAFETY GATE: When pre-check detects emergency or sensitive content (or a protected
+  // policy category is selected), return a deterministic localized reply with 112 guidance and NEVER
+  // send citizen text or photos to Gemini.
+  if (preCheckPolicy.emergency || preCheckPolicy.needsHumanReview || protectedCategorySelected) {
+    const traceId = crypto.randomUUID();
+    const withheldPolicy = {
+      ...preCheckPolicy,
+      emergencyMessage: preCheckPolicy.emergencyMessage ?? EMERGENCY_COPY[locale],
+      needsHumanReview: true,
+      reviewReasons:
+        preCheckPolicy.reviewReasons.length > 0
+          ? preCheckPolicy.reviewReasons
+          : ["llm_flagged_sensitive" as const],
+      minimumPriority: preCheckPolicy.minimumPriority ?? ("High" as const),
+      canRejectOrClose: false as const,
+    };
+
+    const nonGreetingText = [...rawUserTexts]
+      .reverse()
+      .find((txt) => txt.trim().length > 0 && !isSimpleGreeting(txt));
+    const deterministicDraft: PartialIntakeDraft = {
+      priority: withheldPolicy.minimumPriority,
+    };
+    if (!currentDraft?.description?.trim() && nonGreetingText) {
+      deterministicDraft.description = nonGreetingText.trim().slice(0, 2000);
+    }
+
+    const replyMessage = preCheckPolicy.emergency
+      ? `${EMERGENCY_COPY[locale]} ${SENSITIVE_WITHHELD_COPY[locale]}`
+      : SENSITIVE_WITHHELD_COPY[locale];
+
+    const deterministicPayload: AiTurnPayload = {
+      assistantMessage: replyMessage,
+      nextQuestion: null,
+      activeStep: "review",
+      skippedSteps: ["duration", "impact"],
+      quickReplies: [],
+      readyForDraft: true,
+      extractedDraft: deterministicDraft,
+      confidence: 1,
+      reasoningSummary:
+        "Deterministic safety & privacy gate triggered: withheld sensitive/emergency text and photos from external Gemini API and routed to human review.",
+      requestLocation: false,
+      requestLocationReason: null,
+    };
+
+    try {
+      const prisma = getPrisma();
+      await prisma.aiAuditLog.create({
+        data: {
+          actor: "AI_SYSTEM",
+          action: "INTAKE_CHAT_WITHHELD_SENSITIVE",
+          model: null,
+          confidence: 1,
+          reasoning:
+            "Withheld sensitive or emergency citizen intake message and photos from external Gemini model; returned deterministic 112/human-review response.",
+          traceId,
+          metadataJson: {
+            locale,
+            emergency: withheldPolicy.emergency,
+            reasons: withheldPolicy.reviewReasons,
+            withheldImagesCount: images?.length ?? 0,
+          },
+        },
+      });
+    } catch {
+      // Do not block emergency/sensitive citizen guidance if optional audit insert fails
+    }
+
+    void emitLangfuseSpan({
+      traceId,
+      name: "intake.chat.withheld_sensitive",
+      type: "guardrail",
+      startTimeMs: Date.now(),
+      endTimeMs: Date.now(),
+      model: null,
+      sensitive: true,
+      level: "WARNING",
+      metadata: {
+        locale,
+        emergency: withheldPolicy.emergency,
+        withheldSensitive: true,
+      },
+    });
+
+    const deterministicStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encodeNdjson({ type: "policy", policy: withheldPolicy }));
+        controller.enqueue(
+          encodeNdjson({
+            type: "done",
+            data: deterministicPayload,
+            policy: withheldPolicy,
+            authTodo: false,
+          }),
+        );
+        controller.close();
+      },
+    });
+
+    return new Response(deterministicStream, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+        "X-Content-Type-Options": "nosniff",
+        "X-RateLimit-Limit": String(rate.limit),
+        "X-RateLimit-Remaining": String(rate.remaining),
+      },
+    });
+  }
+
   const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
   const modelName = process.env.GEMINI_MODEL?.trim();
 
@@ -380,7 +514,7 @@ export async function POST(request: Request): Promise<Response> {
             temperature: 0.2,
             maxOutputTokens: 2048,
             maxRetries: 2,
-            abortSignal: request.signal,
+            abortSignal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]),
           });
 
           let lastSnapshot = "";
@@ -427,7 +561,7 @@ export async function POST(request: Request): Promise<Response> {
             temperature: 0.1,
             maxOutputTokens: 2048,
             maxRetries: 2,
-            abortSignal: request.signal,
+            abortSignal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]),
           });
           rawOutput = fallbackResult.output;
         }
