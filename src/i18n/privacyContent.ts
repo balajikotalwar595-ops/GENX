@@ -116,9 +116,9 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
       "For fire, live electric shock, violence, or medical crises, always call 112 immediately.",
     pillars: [
       {
-        title: "PII Redacted Before AI",
+        title: "PII Redacted & Sensitive Withholding",
         description:
-          "Emails, phone numbers, Aadhaar-like 12-digit IDs, and exact GPS coordinates are automatically masked before any prompt reaches Gemini.",
+          "Emails, PAN, phone & Aadhaar digits (ASCII and Devanagari ०-९), self-disclosed names, and GPS coordinates are masked before Gemini or Edge TTS; sensitive/emergency cases skip external AI entirely.",
         badge: "Server-Side Filter",
       },
       {
@@ -197,8 +197,8 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
           "How NEXTCIV uses Gemini AI and pgvector RAG safely without compromising citizen privacy.",
         cards: [
           {
-            title: "Pre-LLM PII Redaction Pipeline",
-            body: "Before any citizen text reaches Gemini, our server automatically redacts email addresses, 10–13 digit phone numbers, 12-digit Aadhaar-like identifiers, and exact decimal GPS coordinates into safe placeholders like [redacted-phone].",
+            title: "Pre-LLM & Pre-TTS Multilingual PII Redaction",
+            body: "Before non-sensitive text reaches Gemini or Edge Neural TTS, our server normalizes Devanagari digits (०–९) and masks emails, PAN numbers, 10–13 digit phones, 12-digit Aadhaar IDs, self-introduction names (English, Hindi, Marathi), and GPS coordinates. Sensitive or emergency complaints and photos bypass external AI and embeddings completely.",
           },
           {
             title: "Prompt-Injection Defense",
@@ -262,8 +262,8 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
             body: "View every complaint you submitted, inspect its status timeline, and track progress anytime using your unique algorithmic Ticket ID.",
           },
           {
-            title: "Right to Edit & Erasure",
-            body: "Edit any AI-extracted field before submitting, and permanently delete your complaints or saved AI chat sessions directly from the dashboard.",
+            title: "Right to Edit, Delete & Withdraw",
+            body: "Edit any AI-extracted field before submitting. Permanently delete Pending unlinked complaints or chat sessions; once triaged or linked to an incident, deletion marks your complaint Withdrawn while preserving statutory policy decisions and audit logs.",
           },
           {
             title: "Right to Withdraw Consent",
@@ -284,7 +284,7 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
         alertBody:
           "NEXTCIV detects fire, live electric shock, severe injury, and violence using deterministic multilingual regex rules (English, Hindi, Marathi, Hinglish) before the LLM even runs — immediately displaying a direct 112 call action and setting priority floor to Critical.",
         sensitiveNote:
-          "Reports involving harassment, corruption/bribery, minor safety, gas/chemical leaks, structural collapse hazards, or medical crises are automatically flagged for mandatory Human Officer Review with elevated SLA priority and restricted visibility.",
+          "Reports involving harassment, corruption/bribery, minor safety, gas/chemical leaks, structural collapse hazards, or medical crises bypass external Gemini chat/embedding, Resend emails, and webhooks; officer maps coarsen coordinates to taluka level and strip EXIF GPS, artist, copyright, and raw text metadata.",
       },
       retentionNever: {
         shortLabel: "Strict Boundaries",
@@ -293,9 +293,9 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
         rules: [
           "Never sell, rent, or monetize citizen complaints, locations, or contact information.",
           "Never run third-party advertising trackers, behavioral profiling, or cross-site ad pixels.",
-          "Never send raw Aadhaar numbers, mobile numbers, emails, or exact GPS coordinates to an external LLM.",
+          "Never send sensitive/identity-protected complaints or unredacted Aadhaar, PAN, mobile numbers, emails, names, or exact GPS coordinates to Gemini, Edge TTS, Resend, or webhooks.",
           "Never allow AI to silently reject, dismiss, or close a citizen grievance without human officer review.",
-          "Never expose another citizen's complaint IDs, titles, or similar-case links inside citizen API responses.",
+          "Never expose another citizen's complaint IDs, titles, or similar-case links inside citizen API responses, or pin exact home coordinates for identity-protected cases on officer maps.",
           "Never store sensitive grievance API responses in shared browser or proxy caches.",
         ],
       },
@@ -303,14 +303,14 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
         shortLabel: "Governance",
         title: "HackFusion 4 Transparency & Municipal Production Roadmap",
         subtitle:
-          "Honest architectural disclosure of what is live today vs. enterprise municipal rollout.",
+          "Honest architectural disclosure of active runtime processors vs. enterprise municipal rollout.",
         liveHeading: "Live in This HackFusion 4 Build",
         livePoints: [
-          "Live PostgreSQL 19 + pgvector 768-dim RAG search",
-          "Versioned municipal policy datasets & audit logging",
-          "Firebase Auth + mandatory login for submissions",
-          "Real-time Gemini intake with server-side PII redaction",
-          "Smart GPS auto-location with Nominatim reverse geocoding",
+          "PostgreSQL + pgvector 768-dim RAG (skipped on sensitive cases) + append-only AI audit logs",
+          "RS256 Firebase ID token verification, HttpOnly HMAC session cookies, CSRF origin guards & OFFICER_ALLOWED_EMAILS",
+          "Multilingual (EN/HI/MR Devanagari) PII redaction before Gemini AI, Edge Neural TTS, and Langfuse traces",
+          "Taluka-level GPS coarsening & EXIF GPS/artist stripping for protected cases",
+          "OpenStreetMap Nominatim coordinate reverse-geocoding, local CPU Whisper STT, and verified-email Resend updates",
         ],
         roadmapHeading: "Municipal Production Hardening Path",
         roadmapPoints: [
@@ -429,8 +429,8 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
           "NEXTCIV नागरिक गोपनीयता की रक्षा करते हुए Gemini AI और pgvector RAG का सुरक्षित उपयोग कैसे करता है।",
         cards: [
           {
-            title: "AI से पहले PII रेडैक्शन पाइपलाइन",
-            body: "कोई भी संदेश Gemini तक पहुँचने से पहले हमारा सर्वर ईमेल, 10–13 अंकों के फ़ोन नंबर, आधार जैसे 12-अंकीय नंबर और सटीक GPS निर्देशांकों को अपने-आप [redacted-phone] जैसे सुरक्षित प्लेसहोल्डर में बदल देता है।",
+            title: "AI व TTS से पहले बहुभाषी PII रेडैक्शन",
+            body: "गैर-संवेदनशील टेक्स्ट Gemini या Edge Neural TTS तक जाने से पहले सर्वर देवनागरी अंकों (०–९) को सामान्य कर ईमेल, PAN, फ़ोन, आधार नंबर, स्वयं बताए गए नाम (अंग्रेज़ी/हिंदी/मराठी) और GPS निर्देशांक छिपा देता है। संवेदनशील या आपातकालीन शिकायतें व फ़ोटो बाहरी AI या एम्बेडिंग को बिल्कुल नहीं भेजे जाते।",
           },
           {
             title: "प्रॉम्प्ट-इंजेक्शन सुरक्षा",
@@ -494,8 +494,8 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
             body: "अपनी दर्ज की गई हर शिकायत, उसकी स्थिति समयरेखा और अद्वितीय टिकट ID के ज़रिए लाइव प्रगति कभी भी देखें।",
           },
           {
-            title: "संपादन और विलोपन का अधिकार",
-            body: "सबमिट करने से पहले AI द्वारा भरे गए किसी भी फ़ील्ड को बदलें, और अपनी शिकायत या सेव्ड AI चैट को सीधे डैशबोर्ड से स्थायी रूप से हटाएँ।",
+            title: "संपादन, विलोपन और वापसी (Withdrawn) का अधिकार",
+            body: "सबमिट से पहले AI फ़ील्ड बदलें। लंबित (Pending) व अनलिंक शिकायतें या चैट स्थायी रूप से हटाई जा सकती हैं; जाँच शुरू होने या घटना से जुड़ने के बाद हटाने पर शिकायत 'वापस लिया गया' (Withdrawn) बनती है ताकि नीति निर्णय व ऑडिट लॉग सुरक्षित रहें।",
           },
           {
             title: "सहमति वापस लेने का अधिकार",
@@ -516,7 +516,7 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
         alertBody:
           "NEXTCIV आग, खुले बिजली के तार/झटके, गंभीर चोट या हिंसा का पता LLM चलने से पहले ही बहुभाषी नियमों (अंग्रेज़ी, हिंदी, मराठी, हिंग्लिश) से लगाता है — तुरंत 112 कॉल बटन दिखाता है और प्राथमिकता को क्रिटिकल (Critical) सेट करता है।",
         sensitiveNote:
-          "उत्पीड़न, भ्रष्टाचार/रिश्वत, बच्चों की सुरक्षा, गैस/रासायनिक रिसाव, इमारत गिरने का खतरा या चिकित्सा संकट से जुड़ी शिकायतें स्वतः उच्च प्राथमिकता के साथ अनिवार्य मानवीय अधिकारी समीक्षा के लिए चिह्नित होती हैं।",
+          "उत्पीड़न, भ्रष्टाचार, बाल सुरक्षा, गैस रिसाव, इमारत खतरे या चिकित्सा संकट वाले मामले बाहरी Gemini चैट/एम्बेडिंग, Resend ईमेल और वेबहुक से पूरी तरह रोके जाते हैं; अधिकारी पोर्टल पर लोकेशन तालुका स्तर तक सीमित होती है और फ़ोटो EXIF GPS/नाम हटा दिए जाते हैं।",
       },
       retentionNever: {
         shortLabel: "सख्त सीमाएँ",
@@ -661,8 +661,8 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
           "नागरिकांच्या गोपनीयतेचे रक्षण करून NEXTCIV मध्ये Gemini AI आणि pgvector RAG सुरक्षितपणे कसे वापरले जातात.",
         cards: [
           {
-            title: "AI पूर्वी PII रेडॅक्शन पाइपलाइन",
-            body: "कोणताही मजकूर Gemini कडे जाण्यापूर्वी आमचा सर्व्हर ईमेल, 10–13 अंकी फोन नंबर, आधारसारखे 12-अंकी क्रमांक आणि अचूक GPS निर्देशांक आपोआप [redacted-phone] सारख्या सुरक्षित शब्दांमध्ये बदलतो.",
+            title: "AI व TTS पूर्वी बहुभाषिक PII रेडॅक्शन",
+            body: "असंवेदनशील मजकूर Gemini किंवा Edge Neural TTS कडे जाण्यापूर्वी सर्व्हर देवनागरी अंक (०–९) सामान्य करून ईमेल, PAN, फोन, आधार क्रमांक, स्वतः सांगितलेली नावे (इंग्रजी/हिंदी/मराठी) आणि GPS निर्देशांक लपवतो. संवेदनशील किंवा आणीबाणीच्या तक्रारी व फोटो बाह्य AI किंवा एम्बेडिंगकडे कधीही पाठवले जात नाहीत.",
           },
           {
             title: "प्रॉम्प्ट-इंजेक्शन संरक्षण",
@@ -726,8 +726,8 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
             body: "तुम्ही नोंदवलेली प्रत्येक तक्रार, तिचा प्रगती टप्पा आणि स्वतंत्र तिकीट क्रमांकाद्वारे थेट स्थिती कधीही पहा.",
           },
           {
-            title: "दुरुस्ती व हटवण्याचा हक्क",
-            body: "सबमिट करण्यापूर्वी AI ने भरलेला कोणताही तपशील बदला, आणि तुमची तक्रार किंवा जतन केलेले AI चॅट थेट डॅशबोर्डवरून कायमचे हटवा.",
+            title: "दुरुस्ती, हटवणे व मागे घेण्याचा (Withdrawn) हक्क",
+            body: "सबमिट करण्यापूर्वी AI तपशील बदला. प्रलंबित (Pending) व न जोडलेल्या तक्रारी किंवा चॅट कायमचे हटवता येतात; कार्यवाही सुरू झाल्यावर किंवा घटनेशी जोडल्यावर तक्रार 'मागे घेतले' (Withdrawn) म्हणून चिन्हांकित होते जेणेकरून धोरण निर्णय व ऑडिट नोंदी जतन राहतील.",
           },
           {
             title: "संमती मागे घेण्याचा हक्क",
@@ -748,7 +748,7 @@ export const PRIVACY_CONTENT: Record<Locale, PrivacyPolicyContent> = {
         alertBody:
           "NEXTCIV आग, उघड्या विजेच्या तारा/धक्का, गंभीर दुखापत किंवा हिंसाचार याची ओळख LLM चालण्यापूर्वीच बहुभाषिक नियमांद्वारे (इंग्रजी, हिंदी, मराठी) करतो — ताबडतोब 112 कॉल बटण दाखवतो आणि प्राधान्य क्रिटिकल (Critical) करतो.",
         sensitiveNote:
-          "छळ, भ्रष्टाचार/लाचखोरी, बालसुरक्षा, गॅस/रासायनिक गळती, इमारत कोसळण्याचा धोका किंवा वैद्यकीय संकट यासंबंधीच्या तक्रारी आपोआप उच्च प्राधान्यासह अनिवार्य मानवी अधिकारी तपासणीसाठी चिन्हांकित होतात.",
+          "छळ, भ्रष्टाचार, बालसुरक्षा, गॅस गळती, इमारत धोका किंवा वैद्यकीय संकट यासंबंधीच्या तक्रारी बाह्य Gemini चॅट/एम्बेडिंग, Resend ईमेल आणि वेबहुकपासून पूर्णपणे रोखल्या जातात; अधिकारी नकाशावर ठिकाण तालुका स्तरावर मर्यादित ठेवले जाते व फोटो EXIF GPS/नाव काढून टाकले जाते.",
       },
       retentionNever: {
         shortLabel: "कठोर मर्यादा",

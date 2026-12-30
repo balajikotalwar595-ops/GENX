@@ -9,7 +9,7 @@ export async function GET(request: Request) {
 
   try {
     const status = await checkDatabaseConnection();
-    return secureJson(status, 200);
+    return secureJson({ connected: status.connected, serverTime: status.serverTime }, 200);
   } catch (error) {
     console.error("GET /api/health/db failed:", error);
     return secureJson(

@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import { NextRequest } from "next/server";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, generateText } from "ai";
 import { z } from "zod";
 import { requireAuth } from "@/backend/auth/firebaseAuth";
+import { getPrisma } from "@/backend/database/prisma";
 import {
   checkRateLimit,
   safeParseJson,
@@ -60,6 +62,37 @@ const visionForensicSchema = z.object({
   detectedTool: z.string().max(100).optional().nullable(),
   signals: z.array(z.string().max(180)).min(1).max(4),
 });
+
+async function recordEvidenceAuditLog(params: {
+  traceId: string;
+  model: string | null;
+  aiAnalysis: EvidenceAiAnalysis;
+  hasExif: boolean;
+  hasC2pa: boolean;
+}): Promise<void> {
+  try {
+    const prisma = getPrisma();
+    await prisma.aiAuditLog.create({
+      data: {
+        actor: "AI_SYSTEM",
+        action: "EVIDENCE_FORENSIC_ANALYZED",
+        model: params.model,
+        confidence: Number((params.aiAnalysis.confidence / 100).toFixed(2)),
+        reasoning: `Evidence image analysis verdict=${params.aiAnalysis.verdict} via method=${params.aiAnalysis.method}.`,
+        traceId: params.traceId,
+        metadataJson: {
+          verdict: params.aiAnalysis.verdict,
+          method: params.aiAnalysis.method,
+          confidence: params.aiAnalysis.confidence,
+          hasExif: params.hasExif,
+          hasC2pa: params.hasC2pa,
+        },
+      },
+    });
+  } catch {
+    // Do not fail evidence upload preview if audit log write experiences a transient DB error
+  }
+}
 
 function verdictLabel(verdict: EvidenceAiVerdict): string {
   if (verdict === "AI_GENERATED") return "AI Generated Image";
@@ -159,6 +192,7 @@ export async function POST(request: NextRequest) {
     tag.startsWith("Filename hint"),
   );
   const analyzedAtIso = new Date().toISOString();
+  const traceId = crypto.randomUUID();
 
   // Start EXIF GPS reverse geocoding in parallel if coordinates exist
   const geocodePromise = meta.exifGps
@@ -187,6 +221,13 @@ export async function POST(request: NextRequest) {
       signals,
       analyzedAtIso,
     };
+    await recordEvidenceAuditLog({
+      traceId,
+      model: null,
+      aiAnalysis,
+      hasExif: Boolean(meta.hasExif),
+      hasC2pa: Boolean(meta.hasC2pa),
+    });
     return secureJson({ aiAnalysis, resolvedExifAddress }, 200);
   }
 
@@ -220,6 +261,7 @@ export async function POST(request: NextRequest) {
           model: google(modelName),
           maxOutputTokens: 512,
           maxRetries: 1,
+          abortSignal: AbortSignal.timeout(20_000),
           output: Output.object({ schema: visionForensicSchema }),
           messages: [
             {
@@ -275,6 +317,13 @@ ${metaContext}`,
           signals: mergedSignals.slice(0, 4),
           analyzedAtIso,
         };
+        await recordEvidenceAuditLog({
+          traceId,
+          model: modelName,
+          aiAnalysis,
+          hasExif: Boolean(meta.hasExif),
+          hasC2pa: Boolean(meta.hasC2pa),
+        });
         return secureJson({ aiAnalysis, resolvedExifAddress }, 200);
       }
     } catch (err) {
@@ -300,6 +349,13 @@ ${metaContext}`,
       signals: fallbackSignals,
       analyzedAtIso,
     };
+    await recordEvidenceAuditLog({
+      traceId,
+      model: null,
+      aiAnalysis,
+      hasExif: Boolean(meta.hasExif),
+      hasC2pa: Boolean(meta.hasC2pa),
+    });
     return secureJson({ aiAnalysis, resolvedExifAddress }, 200);
   }
 
@@ -318,6 +374,13 @@ ${metaContext}`,
       signals: fallbackSignals,
       analyzedAtIso,
     };
+    await recordEvidenceAuditLog({
+      traceId,
+      model: null,
+      aiAnalysis,
+      hasExif: Boolean(meta.hasExif),
+      hasC2pa: Boolean(meta.hasC2pa),
+    });
     return secureJson({ aiAnalysis, resolvedExifAddress }, 200);
   }
 
@@ -330,5 +393,12 @@ ${metaContext}`,
     signals: fallbackSignals,
     analyzedAtIso,
   };
+  await recordEvidenceAuditLog({
+    traceId,
+    model: null,
+    aiAnalysis,
+    hasExif: Boolean(meta.hasExif),
+    hasC2pa: Boolean(meta.hasC2pa),
+  });
   return secureJson({ aiAnalysis, resolvedExifAddress }, 200);
 }

@@ -79,21 +79,18 @@ export function getPrisma(): PrismaClient {
 
 export interface DbHealthResult {
   connected: boolean;
-  database: string;
   serverTime: string;
 }
 
 export async function checkDatabaseConnection(): Promise<DbHealthResult> {
   const pool = getPgPool();
   const result = await pool.query<{
-    db: string;
     now: Date;
-  }>("SELECT current_database() AS db, NOW() AS now");
+  }>("SELECT NOW() AS now");
 
   const row = result.rows[0];
   return {
     connected: true,
-    database: row.db,
     serverTime: row.now instanceof Date ? row.now.toISOString() : String(row.now),
   };
 }

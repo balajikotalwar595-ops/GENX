@@ -64,6 +64,7 @@ export async function POST(request: Request) {
     department: string;
     createdAt: Date;
     sensitive: boolean;
+    policyVersion: string | null;
     policySummary: string;
     linkedIncidentIds: string[];
     similarCases: Array<{
@@ -112,6 +113,7 @@ export async function POST(request: Request) {
       department: row.department,
       createdAt: row.createdAt,
       sensitive,
+      policyVersion: ps?.policyVersion ?? null,
       policySummary: ps
         ? `Policy ${ps.policyVersion}, ${ps.categoryId}, Dept ${ps.departmentName} (${ps.departmentId}), SLA ${ps.slaDays}d, due ${ps.dueAt.toISOString().slice(0, 10)}, escalation L${ps.escalationLevel}, humanReview=${ps.needsHumanReview}`
         : "No active policy state recorded.",
@@ -134,6 +136,23 @@ export async function POST(request: Request) {
       `• **Linked Incidents**: ${complaintContext.linkedIncidentIds.length > 0 ? complaintContext.linkedIncidentIds.join(", ") : "None linked yet"}.`,
       `• **Policy Status**: ${complaintContext.policySummary}. Human review is mandatory; AI cannot close, reject, or merge this case.`,
     ].join("\n");
+
+    await prisma.aiAuditLog
+      .create({
+        data: {
+          complaintId: complaintContext.id,
+          actor: "AI_SYSTEM",
+          action: "OFFICER_ASSISTANT_WITHHELD_SENSITIVE",
+          model: null,
+          confidence: 1,
+          reasoning:
+            "Withheld sensitive or protected complaint content from external Gemini assistant.",
+          policyVersion: complaintContext.policyVersion,
+          traceId,
+          metadataJson: { mode, withheldSensitive: true },
+        },
+      })
+      .catch(() => {});
 
     void emitLangfuseSpan({
       traceId,
@@ -243,14 +262,34 @@ export async function POST(request: Request) {
 
   try {
     const google = createGoogleGenerativeAI({ apiKey });
+    const escapedPayload = JSON.stringify(payloadData)
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
     const { text } = await generateText({
       model: google(modelName),
       system: systemPrompt,
-      prompt: `<data>\n${JSON.stringify(payloadData)}\n</data>`,
+      prompt: `<data>\n${escapedPayload}\n</data>`,
       maxOutputTokens: 600,
+      abortSignal: AbortSignal.timeout(20_000),
     });
 
     const citedIds = [...allowedCitedIds].filter((id) => text.includes(id));
+
+    await prisma.aiAuditLog
+      .create({
+        data: {
+          complaintId: complaintContext?.id ?? null,
+          actor: "AI_SYSTEM",
+          action: "OFFICER_ASSISTANT_RESPONDED",
+          model: modelName,
+          confidence: citedIds.length > 0 ? 0.85 : 0.65,
+          reasoning: `Officer assistant ${mode} response generated (${citedIds.length} verified citation(s)).`,
+          policyVersion: complaintContext?.policyVersion ?? null,
+          traceId,
+          metadataJson: { mode, citedIds, length: text.trim().length },
+        },
+      })
+      .catch(() => {});
 
     void emitLangfuseSpan({
       traceId,
@@ -275,6 +314,21 @@ export async function POST(request: Request) {
       200,
     );
   } catch {
+    await prisma.aiAuditLog
+      .create({
+        data: {
+          complaintId: complaintContext?.id ?? null,
+          actor: "AI_SYSTEM",
+          action: "OFFICER_ASSISTANT_FAILED",
+          model: modelName,
+          confidence: null,
+          reasoning: `Officer assistant ${mode} call failed transiently.`,
+          policyVersion: complaintContext?.policyVersion ?? null,
+          traceId,
+          metadataJson: { mode, errorCode: "AI_UNAVAILABLE" },
+        },
+      })
+      .catch(() => {});
     return secureJson({ error: "AI assistant is temporarily unavailable. Please retry." }, 502);
   }
 }

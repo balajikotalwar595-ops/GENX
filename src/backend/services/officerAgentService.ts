@@ -165,6 +165,7 @@ export async function runOfficerAgentActions(idOrTicket: string): Promise<Office
         "</data>",
       ].join("\n"),
       stopWhen: stepCountIs(5),
+      abortSignal: AbortSignal.timeout(20_000),
       tools: {
         assignDepartment: tool({
           description:

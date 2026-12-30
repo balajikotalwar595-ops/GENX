@@ -376,6 +376,7 @@ export async function generateOfficerAiSuggestion(
       temperature: 0.2,
       maxOutputTokens: 1200,
       maxRetries: 1,
+      abortSignal: AbortSignal.timeout(20_000),
     });
 
     // Post-validate citations strictly against the eligible IDs passed to Gemini.

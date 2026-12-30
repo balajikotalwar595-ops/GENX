@@ -231,6 +231,7 @@ export async function findSimilarGrievances(
     providerOptions: {
       google: buildGoogleEmbeddingOptions(modelId, "query"),
     },
+    abortSignal: AbortSignal.timeout(20_000),
   });
 
   const res = await findSimilarGrievancesByVector(embedding, {
