@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { getPrisma } from "@/backend/database/prisma";
+import {
+  dispatchOptionalLiveWebhook,
+  emitCitizenAndOutboxNotifications,
+} from "@/backend/services/notificationOutboxService";
 import type { Prisma } from "@/generated/prisma/client";
 
 const AI_ACTOR = "AI_SYSTEM";
@@ -316,6 +320,22 @@ export async function executeAssignDepartmentTool(params: {
     summary: `Assigned canonical department ${departmentName} (${departmentId}) via ${ps.policyVersion}${rule ? " local rule" : " master default"}.`,
     data: { departmentId, departmentName, assignee, usedLocalRule: Boolean(rule) },
   };
+  const owner = await prisma.complaint.findUnique({
+    where: { id: params.complaintId },
+    select: { status: true, submittedByUid: true, submittedByEmail: true },
+  });
+  await emitCitizenAndOutboxNotifications({
+    complaintId: params.complaintId,
+    recipientUid: owner?.submittedByUid,
+    recipientEmail: owner?.submittedByEmail,
+    type: "ASSIGNED",
+    title: `Assigned to ${departmentName}`,
+    message: `Your complaint ${params.complaintId} has been assigned to ${departmentName} (${assignee}).`,
+    department: departmentName,
+    status: owner?.status ?? "In Progress",
+    sensitive: false,
+    traceId: params.traceId,
+  });
   await logToolAudit({
     complaintId: params.complaintId,
     toolName: "assignDepartment",
@@ -398,6 +418,15 @@ export async function executeSendMockWebhookTool(params: {
         },
       },
     });
+    await dispatchOptionalLiveWebhook({
+      complaintId: complaint.id,
+      eventType: params.eventType,
+      mockWebhookId,
+      departmentName: ps.departmentName,
+      payload: { complaintId: complaint.id, eventType: params.eventType, piiIncluded: false },
+      sensitive: true,
+      traceId: params.traceId,
+    });
     const outcome: ToolActionOutcome = {
       toolName: "sendMockWebhook",
       allowed: false,
@@ -447,12 +476,31 @@ export async function executeSendMockWebhookTool(params: {
     },
   });
 
+  const liveResult = await dispatchOptionalLiveWebhook({
+    complaintId: complaint.id,
+    eventType: params.eventType,
+    mockWebhookId,
+    departmentName: ps.departmentName,
+    payload,
+    sensitive: false,
+    traceId: params.traceId,
+  });
+
   const outcome: ToolActionOutcome = {
     toolName: "sendMockWebhook",
     allowed: true,
     blockedReason: null,
-    summary: `Mock webhook (${mockWebhookId}) recorded for ${params.eventType} with non-PII payload.`,
-    data: { deliveryId: delivery.id, mockWebhookId, status: "MOCK_SENT", eventType: params.eventType },
+    summary:
+      liveResult.status === "LIVE_SENT"
+        ? `Mock + live webhook (${mockWebhookId}) delivered for ${params.eventType} with non-PII payload.`
+        : `Mock webhook (${mockWebhookId}) recorded for ${params.eventType} (${liveResult.status}) with non-PII payload.`,
+    data: {
+      deliveryId: delivery.id,
+      mockWebhookId,
+      status: liveResult.status,
+      externalUrl: liveResult.externalUrl,
+      eventType: params.eventType,
+    },
   };
   await logToolAudit({
     complaintId: complaint.id,
@@ -688,6 +736,22 @@ export async function executeEscalateTool(params: {
       triggerKey: snap.triggerKey,
     },
   };
+  const owner = await prisma.complaint.findUnique({
+    where: { id: params.complaintId },
+    select: { status: true, department: true, submittedByUid: true, submittedByEmail: true },
+  });
+  await emitCitizenAndOutboxNotifications({
+    complaintId: params.complaintId,
+    recipientUid: owner?.submittedByUid,
+    recipientEmail: owner?.submittedByEmail,
+    type: "ESCALATED",
+    title: `SLA Escalation Alert (${params.complaintId})`,
+    message: escalationReason,
+    department: owner?.department ?? ps.departmentName,
+    status: owner?.status ?? "Pending",
+    sensitive: isProtectedPolicy(ps),
+    traceId: params.traceId,
+  });
   await logToolAudit({
     complaintId: params.complaintId,
     toolName: "escalate",

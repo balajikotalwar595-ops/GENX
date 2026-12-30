@@ -1,5 +1,6 @@
 import { getPrisma } from "@/backend/database/prisma";
 import { stripControlChars } from "@/backend/security/apiGuard";
+import { emitCitizenAndOutboxNotifications } from "@/backend/services/notificationOutboxService";
 import { REAL_DEPARTMENTS } from "@/lib/departments";
 import type {
   ComplaintCategory,
@@ -313,10 +314,78 @@ export async function getOfficerGrievancesFromDb(): Promise<{
   incidents: OfficerIncidentItem[];
   rawRows: DbComplaintRow[];
 }> {
-  const rawRows = await fetchComplaintsWithRelations();
+  const prisma = getPrisma();
+  const [rawRows, dbIncidents] = await Promise.all([
+    fetchComplaintsWithRelations(),
+    prisma.incident.findMany({
+      orderBy: { createdAt: "desc" },
+      include: {
+        complaints: {
+          orderBy: { linkedAt: "asc" },
+          select: { complaintId: true },
+        },
+      },
+      take: 100,
+    }),
+  ]);
   const grievances = rawRows.map(mapDbRowToOfficerGrievance);
-  const incidents = buildIncidentsAndAnnotate(grievances);
-  return { grievances, incidents, rawRows };
+  const grievanceById = new Map(grievances.map((g) => [g.id, g]));
+  const coveredComplaintIds = new Set<string>();
+  const persistedIncidents: OfficerIncidentItem[] = [];
+
+  for (const inc of dbIncidents) {
+    const ids = inc.complaints.map((c) => c.complaintId);
+    const linked = ids
+      .map((id) => grievanceById.get(id))
+      .filter((g): g is OfficerGrievanceItem => Boolean(g));
+    if (linked.length === 0) continue;
+
+    for (const g of linked) {
+      coveredComplaintIds.add(g.id);
+      g.incidentRef = inc.id;
+      g.relatedIds = ids.filter((id) => id !== g.id);
+    }
+
+    const avgLat = linked.reduce((s, g) => s + g.coordinates.lat, 0) / linked.length;
+    const avgLng = linked.reduce((s, g) => s + g.coordinates.lng, 0) / linked.length;
+    const allResolved = linked.every((g) => g.status === "Resolved" || g.status === "Rejected");
+    const status: OfficerIncidentItem["status"] = allResolved
+      ? "Closed (Mock)"
+      : "Under Coordination (Mock)";
+
+    persistedIncidents.push({
+      id: inc.id,
+      title: inc.title,
+      summary: `${linked.length} individual citizen grievance${linked.length > 1 ? "s" : ""} linked by officer review (${inc.status}). Every complaint retains its own unique tracking ID and status history.`,
+      category: (inc.category as ComplaintCategory) || linked[0].category,
+      ward: inc.sensitive ? "[Masked]" : (inc.ward ?? linked[0].ward),
+      locationLabel: inc.sensitive
+        ? "[Protected area]"
+        : `${inc.areaKey ?? linked[0].ward}${inc.taluka ? ` · ${inc.taluka}` : ""}`,
+      coordinates: { lat: avgLat, lng: avgLng },
+      priority: linked[0].priority,
+      status,
+      suggestedDepartment: inc.departmentName ?? linked[0].department,
+      relatedGrievanceIds: ids,
+      impactSummary: `${linked.length} linked report${linked.length > 1 ? "s" : ""} under ${inc.departmentName ?? linked[0].department}.`,
+      coordinationActions: [
+        `Coordinate field dispatch with ${inc.departmentName ?? linked[0].department}.`,
+        `Verify all ${linked.length} individual complaint IDs separately before closing.`,
+      ],
+      relationshipSource: "Verified DB Incident (Officer Approved)",
+      detectedOn: toIsoDate(inc.createdAt),
+    });
+  }
+
+  // Keep illustrative unlinked groups only for complaints not yet linked to a real DB Incident.
+  const unlinked = grievances.filter((g) => !coveredComplaintIds.has(g.id));
+  const fallbackIncidents = buildIncidentsAndAnnotate(unlinked);
+
+  return {
+    grievances,
+    incidents: [...persistedIncidents, ...fallbackIncidents],
+    rawRows,
+  };
 }
 
 export async function getOfficerGrievanceByIdFromDb(
@@ -823,7 +892,26 @@ export async function updateOfficerGrievanceInDb(
     include: {
       evidence: { orderBy: { createdAt: "asc" } },
       timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: { select: { sensitive: true, identityHiding: true } },
     },
+  });
+
+  const isSensitive = Boolean(
+    updated.policyState?.sensitive || updated.policyState?.identityHiding,
+  );
+  await emitCitizenAndOutboxNotifications({
+    complaintId: updated.id,
+    recipientUid: updated.submittedByUid,
+    recipientEmail: updated.submittedByEmail,
+    type: "STATUS_UPDATED",
+    title: `Status Updated to ${nextWorkflow} (${updated.id})`,
+    message: trimmedNote
+      ? `Officer update on ${updated.id}: ${trimmedNote}`
+      : `Your complaint ${updated.id} is now marked "${nextWorkflow}" by ${updated.department}.`,
+    department: updated.department,
+    status: nextWorkflow,
+    sensitive: isSensitive,
+    detailForOutbox: trimmedNote || undefined,
   });
 
   return mapDbRowToOfficerGrievance(updated);

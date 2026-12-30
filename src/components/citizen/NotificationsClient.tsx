@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Bell, CheckCheck, Info, Layers, ShieldCheck, Trash2 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
 import Button from "@/components/ui/Button";
 import EmptyState from "@/components/ui/EmptyState";
 import { cn, formatDate } from "@/lib/format";
@@ -24,47 +25,126 @@ const CATEGORY_STYLE = {
   System: { Icon: Info, style: "bg-surface-elevated text-fg-secondary ring-border-subtle" },
 } as const;
 
+interface DbCitizenNotification {
+  id: string;
+  complaintId: string;
+  type: string;
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt: string;
+  href: string;
+}
+
+function mapDbTypeToCategory(type: string): NotificationItem["category"] {
+  if (type === "LINKED_TO_INCIDENT") return "Incident";
+  if (type === "ESCALATED") return "Verification";
+  return "Status";
+}
+
 export default function NotificationsClient() {
   const { t, locale } = useI18n();
-  const [items, setItems] = useState<NotificationItem[]>([]);
+  const { user, sessionReady } = useAuth();
+  const [localItems, setLocalItems] = useState<NotificationItem[]>([]);
+  const [dbItems, setDbItems] = useState<NotificationItem[]>([]);
+  const [dbIds, setDbIds] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState<"all" | "unread">("all");
 
   useEffect(() => {
-    const syncAndClearUnread = (): void => {
-      const latest = loadNotifications();
-      if (latest.some((item) => !item.read)) {
-        setItems(markAllNotificationsRead());
-      } else {
-        setItems(latest);
-      }
+    const syncLocal = (): void => {
+      setLocalItems(loadNotifications());
     };
-
-    syncAndClearUnread();
-    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, syncAndClearUnread);
-    window.addEventListener("storage", syncAndClearUnread);
+    syncLocal();
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, syncLocal);
+    window.addEventListener("storage", syncLocal);
     return () => {
-      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, syncAndClearUnread);
-      window.removeEventListener("storage", syncAndClearUnread);
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, syncLocal);
+      window.removeEventListener("storage", syncLocal);
     };
   }, []);
+
+  useEffect(() => {
+    if (!sessionReady || !user) {
+      setDbItems([]);
+      setDbIds(new Set());
+      return;
+    }
+    let active = true;
+    const loadDb = async (): Promise<void> => {
+      try {
+        const res = await fetch("/api/notifications", { cache: "no-store" });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as { notifications?: DbCitizenNotification[] };
+        const rows = Array.isArray(data.notifications) ? data.notifications : [];
+        if (!active) return;
+        setDbIds(new Set(rows.map((r) => r.id)));
+        setDbItems(
+          rows.map((r) => ({
+            id: r.id,
+            title: r.title,
+            message: r.message,
+            category: mapDbTypeToCategory(r.type),
+            date: r.createdAt.slice(0, 10),
+            read: r.read,
+            complaintId: r.complaintId,
+            href: r.href,
+          })),
+        );
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    void loadDb();
+    return () => {
+      active = false;
+    };
+  }, [sessionReady, user]);
+
+  const items = [
+    ...dbItems,
+    ...localItems.filter((l) => !dbIds.has(l.id)),
+  ];
 
   const unreadCount = items.filter((item) => !item.read).length;
   const visible = filter === "unread" ? items.filter((item) => !item.read) : items;
 
   const handleMarkRead = (id: string): void => {
-    setItems(markNotificationRead(id));
+    if (dbIds.has(id)) {
+      setDbItems((prev) => prev.map((it) => (it.id === id ? { ...it, read: true } : it)));
+      void fetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH" }).catch(
+        () => {},
+      );
+      window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT));
+      return;
+    }
+    setLocalItems(markNotificationRead(id));
   };
 
   const handleMarkAllRead = (): void => {
-    setItems(markAllNotificationsRead());
+    const unreadDb = dbItems.filter((it) => !it.read);
+    if (unreadDb.length > 0) {
+      setDbItems((prev) => prev.map((it) => ({ ...it, read: true })));
+      for (const it of unreadDb) {
+        void fetch(`/api/notifications/${encodeURIComponent(it.id)}/read`, {
+          method: "PATCH",
+        }).catch(() => {});
+      }
+      window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT));
+    }
+    setLocalItems(markAllNotificationsRead());
   };
 
   const handleDelete = (id: string): void => {
-    setItems(deleteNotification(id));
+    if (dbIds.has(id)) {
+      handleMarkRead(id);
+      return;
+    }
+    setLocalItems(deleteNotification(id));
   };
 
   const handleClearAll = (): void => {
-    setItems(clearAllNotifications());
+    handleMarkAllRead();
+    setLocalItems(clearAllNotifications());
   };
 
   const categoryLabel = (cat: NotificationItem["category"]): string => {

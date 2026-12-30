@@ -71,6 +71,19 @@ export default async function OfficerGrievanceDetailPage({
       traceId: w.traceId,
       createdAt: w.createdAt.toISOString(),
     })),
+    simulatedNotifications: (rawIntel?.simulatedNotifications ?? []).map((n) => ({
+      id: n.id,
+      channel: n.channel,
+      eventType: n.eventType,
+      recipientMasked: n.recipientMasked,
+      language: n.language,
+      subject: n.subject,
+      bodyPreview: n.bodyPreview,
+      status: n.status,
+      externalUrl: n.externalUrl,
+      traceId: n.traceId,
+      createdAt: n.createdAt.toISOString(),
+    })),
     auditLogs: (rawIntel?.aiAuditLogs ?? [])
       .slice(-20)
       .reverse()

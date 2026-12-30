@@ -921,5 +921,22 @@
     "colActor": "कर्ता",
     "colSummary": "सारांश",
     "colDate": "तिथि"
+  },
+  "extOps": {
+    "outboxTitle": "सिम्युलेटेड आउटबॉक्स (ईमेल / व्हाट्सऐप / वेबहुक)",
+    "outboxCountLabel": "प्रविष्टियाँ",
+    "outboxEmpty": "इस टिकट के लिए अभी कोई ईमेल, व्हाट्सऐप या वेबहुक सूचना दर्ज नहीं हुई है।",
+    "predictiveDeptTitle": "ऐतिहासिक SLA समय और बार-बार होने वाली शिकायतें",
+    "predictiveDeptDesc": "PostgreSQL में {count} GrievanceHistory रिकॉर्ड्स की वास्तविक अवधि और निर्धारित SLA की तुलना से लाइव गणना।",
+    "histAvgTurnaround": "औसत वास्तविक दिन",
+    "histAvgSla": "औसत निर्धारित SLA",
+    "histBreachRate": "ऐतिहासिक उल्लंघन %",
+    "histHotspotsCount": "स्थायी हॉटस्पॉट (≥3)",
+    "colHistoryCases": "निपटाए रिकॉर्ड",
+    "chronicTitle": "बार-बार होने वाले हॉटस्पॉट (तालुका + श्रेणी, ≥3 शिकायतें)",
+    "runSweepBtn": "प्रोएक्टिव SLA स्वीप चलाएँ",
+    "sweepingBtn": "खुले मामले जाँचे जा रहे हैं...",
+    "riskPanelTitle": "खुले मामलों का SLA उल्लंघन जोखिम स्कोर",
+    "riskPanelDesc": "बचे हुए SLA घंटों और विभाग की ऐतिहासिक उल्लंघन दर को मिलाकर जोखिम स्कोर निकाला गया है।"
   }
 }

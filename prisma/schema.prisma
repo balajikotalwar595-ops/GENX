@@ -45,6 +45,8 @@ model Complaint {
   aiAuditLogs      AiAuditLog[]
   incidentLinks    IncidentComplaint[]
   mockWebhooks     MockWebhookDelivery[]
+  citizenNotifications    CitizenNotification[]
+  simulatedNotifications  SimulatedNotificationLog[]
 
   @@index([status])
   @@index([category])
@@ -454,4 +456,41 @@ model AiAuditLog {
   @@index([complaintId, createdAt])
   @@index([traceId])
   @@index([actor, action])
+}
+
+model CitizenNotification {
+  id             String    @id @default(cuid())
+  complaintId    String
+  recipientEmail String?
+  recipientUid   String?
+  type           String
+  title          String
+  message        String
+  read           Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  complaint      Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@index([recipientUid, createdAt])
+  @@index([recipientEmail, createdAt])
+  @@index([complaintId, createdAt])
+}
+
+model SimulatedNotificationLog {
+  id              String    @id @default(cuid())
+  complaintId     String
+  channel         String
+  eventType       String
+  recipientMasked String
+  language        String    @default("en")
+  subject         String?
+  bodyPreview     String
+  status          String    @default("SIMULATED_SENT")
+  externalUrl     String?
+  traceId         String
+  createdAt       DateTime  @default(now())
+  complaint       Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@index([complaintId, createdAt])
+  @@index([channel, status])
+  @@index([traceId])
 }

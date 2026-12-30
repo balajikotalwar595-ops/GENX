@@ -8,6 +8,7 @@ import { SelectFilter } from "@/components/ui/SearchAndFilters";
 import { REAL_DEPARTMENTS } from "@/lib/departments";
 import { cn } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
+import type { PredictiveSlaInsights } from "@/backend/services/predictiveSlaService";
 import type { OfficerGrievanceItem, SlaRecordItem } from "@/types/officer";
 
 function escapeCsvCell(value: string | number): string {
@@ -32,11 +33,13 @@ function triggerDownload(blob: Blob, filename: string): void {
 interface DepartmentPerformanceViewProps {
   grievances: OfficerGrievanceItem[];
   slaRecords?: SlaRecordItem[];
+  predictiveInsights?: PredictiveSlaInsights;
 }
 
 export default function DepartmentPerformanceView({
   grievances,
   slaRecords = [],
+  predictiveInsights,
 }: DepartmentPerformanceViewProps) {
   const { t } = useI18n();
   const [days, setDays] = useState<string>("all");
@@ -478,6 +481,113 @@ export default function DepartmentPerformanceView({
           ))}
         </ul>
       </section>
+
+      {predictiveInsights && (
+        <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card sm:p-6">
+          <div className="border-b border-border-subtle pb-3">
+            <h3 className="text-base font-semibold text-fg">{t("extOps.predictiveDeptTitle")}</h3>
+            <p className="mt-0.5 text-xs text-fg-muted">
+              {t("extOps.predictiveDeptDesc", {
+                count: predictiveInsights.historySummary.totalHistoryRows,
+              })}
+            </p>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-xl bg-surface-elevated p-3">
+              <p className="text-[11px] text-fg-muted">{t("extOps.histAvgTurnaround")}</p>
+              <p className="mt-1 font-mono text-lg font-bold text-fg">
+                {predictiveInsights.historySummary.overallAvgTurnaroundDays}d
+              </p>
+            </div>
+            <div className="rounded-xl bg-surface-elevated p-3">
+              <p className="text-[11px] text-fg-muted">{t("extOps.histAvgSla")}</p>
+              <p className="mt-1 font-mono text-lg font-bold text-fg">
+                {predictiveInsights.historySummary.overallAvgConfiguredSlaDays}d
+              </p>
+            </div>
+            <div className="rounded-xl bg-warning-soft p-3">
+              <p className="text-[11px] text-warning-text">{t("extOps.histBreachRate")}</p>
+              <p className="mt-1 font-mono text-lg font-bold text-warning-text">
+                {predictiveInsights.historySummary.overallBreachRatePercent}%
+              </p>
+            </div>
+            <div className="rounded-xl bg-danger-soft p-3">
+              <p className="text-[11px] text-danger-text">{t("extOps.histHotspotsCount")}</p>
+              <p className="mt-1 font-mono text-lg font-bold text-danger-text">
+                {predictiveInsights.chronicHotspots.length}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-xs">
+              <thead className="border-b border-border-subtle text-fg-muted">
+                <tr>
+                  <th className="py-2 pr-3 font-semibold">{t("officer.colDepartment")}</th>
+                  <th className="py-2 pr-3 font-semibold">{t("extOps.colHistoryCases")}</th>
+                  <th className="py-2 pr-3 font-semibold">{t("extOps.histAvgTurnaround")}</th>
+                  <th className="py-2 pr-3 font-semibold">{t("extOps.histAvgSla")}</th>
+                  <th className="py-2 font-semibold">{t("extOps.histBreachRate")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-subtle">
+                {predictiveInsights.departmentMetrics.slice(0, 10).map((m) => (
+                  <tr key={m.key}>
+                    <td className="py-2 pr-3 font-medium text-fg">{m.label}</td>
+                    <td className="py-2 pr-3 font-mono text-fg-secondary">{m.resolvedCases}</td>
+                    <td className="py-2 pr-3 font-mono font-semibold text-fg">
+                      {m.avgTurnaroundDays}d
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-fg-secondary">
+                      {m.avgConfiguredSlaDays}d
+                    </td>
+                    <td className="py-2">
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold",
+                          m.breachRatePercent >= 35
+                            ? "bg-danger-soft text-danger-text"
+                            : m.breachRatePercent >= 15
+                              ? "bg-warning-soft text-warning-text"
+                              : "bg-accent-soft text-accent-text",
+                        )}
+                      >
+                        {m.breachRatePercent}%
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {predictiveInsights.chronicHotspots.length > 0 && (
+            <div className="mt-5 border-t border-border-subtle pt-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                {t("extOps.chronicTitle")}
+              </h4>
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {predictiveInsights.chronicHotspots.slice(0, 9).map((h) => (
+                  <div
+                    key={`${h.taluka}-${h.categoryId}`}
+                    className="rounded-xl border border-warning-ring bg-warning-soft/50 px-3 py-2 text-xs"
+                  >
+                    <p className="font-semibold text-fg">
+                      {h.taluka} · {h.categoryId}
+                    </p>
+                    <p className="text-[11px] text-fg-secondary">{h.category}</p>
+                    <p className="mt-1 font-mono text-[11px] text-warning-text">
+                      {h.totalCount} total ({h.historyCount} hist, {h.openCount} open) ·{" "}
+                      {h.historicalBreachRatePercent}% breach
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

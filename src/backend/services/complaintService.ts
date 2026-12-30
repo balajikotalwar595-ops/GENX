@@ -9,6 +9,7 @@ import {
   runComplaintIntelligencePipeline,
   type ComplaintIntelligenceOutput,
 } from "@/backend/services/complaintIntelligenceService";
+import { emitCitizenAndOutboxNotifications } from "@/backend/services/notificationOutboxService";
 import type { CreateComplaintPayload } from "@/backend/validators/complaint";
 import type { Prisma } from "@/generated/prisma/client";
 import type {
@@ -361,6 +362,19 @@ export async function createComplaintWithIntelligenceInDb(
     submittedAt,
     policy,
     answersJson: payload.answersJson,
+  });
+
+  await emitCitizenAndOutboxNotifications({
+    complaintId: created.id,
+    recipientUid: created.submittedByUid,
+    recipientEmail: created.submittedByEmail,
+    type: "SUBMITTED",
+    title: `Complaint Registered (${created.id})`,
+    message: `Your report "${created.title}" has been registered under ${created.ward} and queued for ${department}.`,
+    department,
+    status: created.status,
+    sensitive: Boolean(policy.sensitive || policy.identityHiding),
+    traceId: intelligence.aiStatus.traceId,
   });
 
   const detail = mapComplaintToDetail(created);

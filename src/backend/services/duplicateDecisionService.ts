@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getPrisma } from "@/backend/database/prisma";
 import { redactPiiForLlm } from "@/backend/security/piiRedactor";
+import { emitCitizenAndOutboxNotifications } from "@/backend/services/notificationOutboxService";
 
 export type DuplicateDecision = "approve" | "reject";
 
@@ -37,7 +38,7 @@ export async function decideDuplicateSuggestion(params: {
   const cleanNote = params.note?.trim().slice(0, 500) || null;
   const now = new Date();
 
-  return prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     const suggestion = await tx.duplicateSuggestion.findUnique({
       where: { id: params.suggestionId },
       include: {
@@ -113,7 +114,7 @@ export async function decideDuplicateSuggestion(params: {
 
       return {
         suggestionId: suggestion.id,
-        status: "DISMISSED",
+        status: "DISMISSED" as const,
         incidentId: null,
         incidentCreated: false,
         linkedComplaintIds: [],
@@ -227,13 +228,55 @@ export async function decideDuplicateSuggestion(params: {
 
     return {
       suggestionId: suggestion.id,
-      status: "CONFIRMED",
+      status: "CONFIRMED" as const,
       incidentId,
       incidentCreated,
       linkedComplaintIds: [suggestion.complaintId, suggestion.candidateComplaintId],
       decisionNote: cleanNote,
       decidedAt: now.toISOString(),
       traceId,
+      _notify: {
+        isSensitive,
+        items: [suggestion.complaint, suggestion.candidateComplaint],
+      },
     };
   });
+
+  if (txResult.status === "CONFIRMED" && txResult.incidentId && "_notify" in txResult && txResult._notify) {
+    const owners = await prisma.complaint.findMany({
+      where: { id: { in: txResult.linkedComplaintIds } },
+      select: {
+        id: true,
+        status: true,
+        department: true,
+        submittedByUid: true,
+        submittedByEmail: true,
+      },
+    });
+    for (const c of owners) {
+      await emitCitizenAndOutboxNotifications({
+        complaintId: c.id,
+        recipientUid: c.submittedByUid,
+        recipientEmail: c.submittedByEmail,
+        type: "LINKED_TO_INCIDENT",
+        title: `Linked to Community Incident ${txResult.incidentId}`,
+        message: `Your complaint ${c.id} was linked to shared incident ${txResult.incidentId} for coordinated resolution. Your unique tracking ID and updates remain completely separate.`,
+        department: c.department,
+        status: c.status,
+        sensitive: txResult._notify.isSensitive,
+        traceId: txResult.traceId,
+      });
+    }
+  }
+
+  return {
+    suggestionId: txResult.suggestionId,
+    status: txResult.status,
+    incidentId: txResult.incidentId,
+    incidentCreated: txResult.incidentCreated,
+    linkedComplaintIds: txResult.linkedComplaintIds,
+    decisionNote: txResult.decisionNote,
+    decidedAt: txResult.decidedAt,
+    traceId: txResult.traceId,
+  };
 }

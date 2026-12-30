@@ -122,7 +122,9 @@ export interface OfficerIncidentItem {
   relatedGrievanceIds: string[];
   impactSummary: string;
   coordinationActions: string[];
-  relationshipSource: "Illustrative suggestion (mock – not real AI)";
+  relationshipSource:
+    | "Illustrative suggestion (mock – not real AI)"
+    | "Verified DB Incident (Officer Approved)";
   detectedOn: string;
 }
 

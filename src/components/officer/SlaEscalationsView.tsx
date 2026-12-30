@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Clock, FilterX } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, Clock, FilterX, LoaderCircle, ShieldAlert } from "lucide-react";
 import { slaStateStyle, translateEscalation, translateSlaState } from "./officerLabels";
 import PriorityBadge from "@/components/ui/PriorityBadge";
 import EmptyState from "@/components/ui/EmptyState";
@@ -11,14 +12,43 @@ import { SelectFilter } from "@/components/ui/SearchAndFilters";
 import { REAL_DEPARTMENTS } from "@/lib/departments";
 import { cn, formatDate } from "@/lib/format";
 import { useI18n } from "@/i18n/provider";
+import type { PredictiveSlaInsights } from "@/backend/services/predictiveSlaService";
 import type { SlaRecordItem } from "@/types/officer";
 
 interface SlaEscalationsViewProps {
   records: SlaRecordItem[];
+  predictiveInsights?: PredictiveSlaInsights;
 }
 
-export default function SlaEscalationsView({ records }: SlaEscalationsViewProps) {
+export default function SlaEscalationsView({
+  records,
+  predictiveInsights,
+}: SlaEscalationsViewProps) {
+  const router = useRouter();
   const { t, locale } = useI18n();
+  const [sweeping, setSweeping] = useState<boolean>(false);
+  const [sweepMsg, setSweepMsg] = useState<string | null>(null);
+
+  const runSweep = async (): Promise<void> => {
+    setSweeping(true);
+    setSweepMsg(null);
+    try {
+      const res = await fetch("/api/officer/sla/sweep", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setSweepMsg(data.error ?? "SLA sweep failed.");
+        return;
+      }
+      setSweepMsg(
+        `Scanned ${data.scanned} open case(s): ${data.remindersTriggered} reminder(s), ${data.escalationsTriggered} escalation(s), ${data.skippedProtected} protected review-only.`,
+      );
+      router.refresh();
+    } catch {
+      setSweepMsg("Network error while running SLA sweep.");
+    } finally {
+      setSweeping(false);
+    }
+  };
   const [riskState, setRiskState] = useState<string>("all");
   const [priority, setPriority] = useState<string>("all");
   const [department, setDepartment] = useState<string>("all");
@@ -91,6 +121,23 @@ export default function SlaEscalationsView({ records }: SlaEscalationsViewProps)
             <span className="rounded-lg border border-accent-ring bg-surface px-2.5 py-1 text-accent-text">
               {t("officerOps.slaRuleLow")}
             </span>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={sweeping}
+              onClick={() => void runSweep()}
+            >
+              {sweeping ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {sweeping ? t("extOps.sweepingBtn") : t("extOps.runSweepBtn")}
+            </Button>
+            {sweepMsg && <span className="text-xs font-medium text-fg">{sweepMsg}</span>}
           </div>
         </div>
 
@@ -296,6 +343,46 @@ export default function SlaEscalationsView({ records }: SlaEscalationsViewProps)
                 <p className="text-[11px] text-fg-secondary">
                   {translateEscalation(item.escalationStatus, t)} · {item.department}
                 </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {predictiveInsights && predictiveInsights.openCaseRisks.length > 0 && (
+        <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
+          <div className="border-b border-border-subtle pb-3">
+            <h3 className="text-base font-semibold text-fg">{t("extOps.riskPanelTitle")}</h3>
+            <p className="mt-0.5 text-xs text-fg-muted">{t("extOps.riskPanelDesc")}</p>
+          </div>
+          <ul className="mt-3 space-y-2 text-xs">
+            {predictiveInsights.openCaseRisks.map((risk) => (
+              <li
+                key={risk.complaintId}
+                className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface-elevated p-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <Link
+                    href={`/officer/grievances/${risk.complaintId}`}
+                    className="font-mono font-semibold text-info-text hover:underline"
+                  >
+                    {risk.complaintId}
+                  </Link>
+                  <p className="truncate font-medium text-fg">{risk.title}</p>
+                  <p className="mt-0.5 text-[11px] text-fg-secondary">{risk.riskReason}</p>
+                </div>
+                <span
+                  className={cn(
+                    "shrink-0 rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold",
+                    risk.riskLevel === "HIGH"
+                      ? "bg-danger-soft text-danger-text"
+                      : risk.riskLevel === "MEDIUM"
+                        ? "bg-warning-soft text-warning-text"
+                        : "bg-accent-soft text-accent-text",
+                  )}
+                >
+                  {risk.riskLevel} · {risk.riskScore}
+                </span>
               </li>
             ))}
           </ul>

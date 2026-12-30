@@ -64,7 +64,7 @@ export default function DashboardShell({
 }: DashboardShellProps) {
   const pathname = usePathname();
   const { t } = useI18n();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, sessionReady } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [liveComplaintsCount, setLiveComplaintsCount] = useState<number>(0);
   const [liveUnreadNotifications, setLiveUnreadNotifications] = useState<number>(0);
@@ -77,12 +77,27 @@ export default function DashboardShell({
       if (!active) return;
       setLiveComplaintsCount(dbRows.length);
     };
-    const syncNotifications = (): void => {
-      setLiveUnreadNotifications(getUnreadNotificationsCount());
+    const syncNotifications = async (): Promise<void> => {
+      const localUnread = getUnreadNotificationsCount();
+      if (!sessionReady || !user) {
+        if (active) setLiveUnreadNotifications(localUnread);
+        return;
+      }
+      try {
+        const res = await fetch("/api/notifications", { cache: "no-store" });
+        if (res.ok && active) {
+          const data = (await res.json()) as { unreadCount?: number };
+          setLiveUnreadNotifications((data.unreadCount ?? 0) + localUnread);
+          return;
+        }
+      } catch {
+        // fallback to local count
+      }
+      if (active) setLiveUnreadNotifications(localUnread);
     };
     const syncAll = (): void => {
       void syncComplaints();
-      syncNotifications();
+      void syncNotifications();
     };
     syncAll();
     window.addEventListener(COMPLAINTS_UPDATED_EVENT, syncComplaints);
@@ -94,7 +109,7 @@ export default function DashboardShell({
       window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, syncNotifications);
       window.removeEventListener("storage", syncAll);
     };
-  }, [authLoading, user?.email]);
+  }, [authLoading, sessionReady, user]);
 
   const resolvedUnreadNotifications = liveUnreadNotifications || unreadNotifications;
 

@@ -1117,6 +1117,7 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
         },
       },
       mockWebhooks: { orderBy: { createdAt: "desc" }, take: 20 },
+      simulatedNotifications: { orderBy: { createdAt: "desc" }, take: 30 },
       aiAuditLogs: { orderBy: { createdAt: "asc" } },
     },
   });
@@ -1206,6 +1207,7 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
     duplicateSuggestions,
     incidents,
     mockWebhooks: complaint.mockWebhooks,
+    simulatedNotifications: complaint.simulatedNotifications,
     aiAuditLogs: complaint.aiAuditLogs,
     lastAiSuggestion,
   };

@@ -921,5 +921,22 @@
     "colActor": "Actor",
     "colSummary": "Summary",
     "colDate": "Date"
+  },
+  "extOps": {
+    "outboxTitle": "Simulated Outbox (Email / WhatsApp / Webhook)",
+    "outboxCountLabel": "entries",
+    "outboxEmpty": "No Email, WhatsApp, or Webhook notifications recorded for this ticket yet.",
+    "predictiveDeptTitle": "Historical SLA Turnaround & Chronic Recurrence",
+    "predictiveDeptDesc": "Computed live in PostgreSQL from {count} resolved/historical GrievanceHistory records compared against configured SLAs.",
+    "histAvgTurnaround": "Avg Actual Days",
+    "histAvgSla": "Avg Configured SLA",
+    "histBreachRate": "Historical Breach %",
+    "histHotspotsCount": "Chronic Hotspots (≥3)",
+    "colHistoryCases": "Resolved Hist.",
+    "chronicTitle": "Chronic Recurrence Hotspots (Taluka + Category, ≥3 Complaints)",
+    "runSweepBtn": "Run Proactive SLA Sweep",
+    "sweepingBtn": "Scanning Open Cases...",
+    "riskPanelTitle": "Open-Case Breach Risk Scores",
+    "riskPanelDesc": "Combines remaining SLA hours with each department's historical breach rate from GrievanceHistory."
   }
 }

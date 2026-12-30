@@ -14,6 +14,8 @@ import {
   Layers,
   LoaderCircle,
   Lock,
+  Mail,
+  MessageSquare,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -115,12 +117,27 @@ export interface SerializedAuditEntry {
   createdAt: string;
 }
 
+export interface SerializedSimulatedOutboxItem {
+  id: string;
+  channel: string;
+  eventType: string;
+  recipientMasked: string;
+  language: string;
+  subject: string | null;
+  bodyPreview: string;
+  status: string;
+  externalUrl: string | null;
+  traceId: string;
+  createdAt: string;
+}
+
 export interface SerializedOfficerIntelligence {
   policyState: SerializedOfficerPolicyState | null;
   similarCases: SerializedSimilarCase[];
   duplicateSuggestions: SerializedDuplicateSuggestion[];
   incidents: SerializedLinkedIncident[];
   mockWebhooks: SerializedMockWebhook[];
+  simulatedNotifications: SerializedSimulatedOutboxItem[];
   auditLogs: SerializedAuditEntry[];
   lastAiSuggestion: OfficerAiSuggestion | null;
 }
@@ -150,8 +167,15 @@ export default function OfficerIntelligencePanel({
 }: OfficerIntelligencePanelProps) {
   const router = useRouter();
   const { t, locale } = useI18n();
-  const { policyState, similarCases, duplicateSuggestions, incidents, mockWebhooks, auditLogs } =
-    intelligence;
+  const {
+    policyState,
+    similarCases,
+    duplicateSuggestions,
+    incidents,
+    mockWebhooks,
+    simulatedNotifications,
+    auditLogs,
+  } = intelligence;
 
   const [suggestion, setSuggestion] = useState<OfficerAiSuggestion | null>(
     intelligence.lastAiSuggestion,
@@ -814,6 +838,74 @@ export default function OfficerIntelligencePanel({
                 </p>
               </li>
             ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Simulated Outbox (Email / WhatsApp / Webhook) */}
+      <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
+          <div className="flex items-center gap-2">
+            <Mail className="h-4 w-4 text-info-text" aria-hidden="true" />
+            <h3 className="text-sm font-semibold text-fg">{t("extOps.outboxTitle")}</h3>
+          </div>
+          <span className="rounded-full border border-border-subtle bg-surface-elevated px-2.5 py-0.5 text-[10px] font-medium text-fg-muted">
+            {simulatedNotifications.length} {t("extOps.outboxCountLabel")}
+          </span>
+        </div>
+        {simulatedNotifications.length === 0 ? (
+          <p className="mt-3 text-xs text-fg-muted">{t("extOps.outboxEmpty")}</p>
+        ) : (
+          <ul className="mt-3 max-h-80 space-y-2.5 overflow-y-auto pr-1 text-xs">
+            {simulatedNotifications.map((item) => {
+              const Icon =
+                item.channel === "EMAIL"
+                  ? Mail
+                  : item.channel === "WHATSAPP"
+                    ? MessageSquare
+                    : Webhook;
+              return (
+                <li
+                  key={item.id}
+                  className="rounded-xl border border-border-subtle bg-surface-elevated p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-fg">
+                      <Icon className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
+                      {item.channel} · {item.eventType}
+                    </span>
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                        item.status === "LIVE_SENT"
+                          ? "bg-accent-soft text-accent-text"
+                          : item.status === "SIMULATED_SENT"
+                            ? "bg-info-soft text-info-text"
+                            : item.status === "SKIPPED_POLICY"
+                              ? "bg-warning-soft text-warning-text"
+                              : "bg-danger-soft text-danger-text",
+                      )}
+                    >
+                      {item.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-fg-muted">
+                    To: <span className="font-mono text-fg-secondary">{item.recipientMasked}</span> ·{" "}
+                    {item.language.toUpperCase()}
+                    {item.externalUrl ? ` · ${item.externalUrl}` : ""}
+                  </p>
+                  {item.subject && (
+                    <p className="mt-1 font-semibold text-fg">{item.subject}</p>
+                  )}
+                  <p className="mt-1 whitespace-pre-line font-serif leading-relaxed text-fg-secondary">
+                    {item.bodyPreview}
+                  </p>
+                  <p className="mt-1 font-mono text-[10px] text-fg-muted">
+                    trace: {item.traceId} · {formatDate(item.createdAt.slice(0, 10), locale)}
+                  </p>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

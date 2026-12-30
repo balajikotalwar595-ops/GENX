@@ -7,6 +7,7 @@ import {
   buildSlaRecords,
   getOfficerGrievancesFromDb,
 } from "@/backend/services/officerService";
+import { getPredictiveSlaInsights } from "@/backend/services/predictiveSlaService";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,10 @@ export default async function OfficerDepartmentsPage() {
   const session = await getVerifiedServerSession();
   if (!session || session.role !== "OFFICER") return null;
 
-  const { grievances, rawRows } = await getOfficerGrievancesFromDb();
+  const [{ grievances, rawRows }, predictiveInsights] = await Promise.all([
+    getOfficerGrievancesFromDb(),
+    getPredictiveSlaInsights(),
+  ]);
   const slaRecords = buildSlaRecords(rawRows);
 
   return (
@@ -30,7 +34,11 @@ export default async function OfficerDepartmentsPage() {
           descriptionKey="officerOps.departmentsDesc"
         />
 
-        <DepartmentPerformanceView grievances={grievances} slaRecords={slaRecords} />
+        <DepartmentPerformanceView
+          grievances={grievances}
+          slaRecords={slaRecords}
+          predictiveInsights={predictiveInsights}
+        />
       </div>
     </OfficerShell>
   );
