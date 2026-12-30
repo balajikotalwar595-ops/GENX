@@ -213,3 +213,21 @@ body {
   background-color: var(--border-strong);
   border-radius: 9999px;
 }
+
+/* MapLibre GL JS popup & control polish */
+.maplibregl-popup-content {
+  border-radius: 0.75rem !important;
+  padding: 0.75rem 0.85rem !important;
+  box-shadow: 0 10px 25px -5px rgb(15 23 42 / 0.2) !important;
+  border: 1px solid #e2e8f0;
+}
+
+.maplibregl-popup-close-button {
+  font-size: 16px;
+  padding: 2px 7px;
+  color: #475569;
+}
+
+.maplibregl-ctrl-attrib-inner {
+  font-size: 10px;
+}
