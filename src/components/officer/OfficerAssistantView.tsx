@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   AlertTriangle,
+  ArrowUp,
   Bot,
   Check,
   History,
@@ -18,7 +19,6 @@ import {
   Mic,
   Pencil,
   Plus,
-  SendHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -31,7 +31,7 @@ import { useVoiceRecorder } from "@/components/citizen/useVoiceRecorder";
 import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import { useI18n } from "@/i18n/provider";
-import { cn, formatDate } from "@/lib/format";
+import { cn } from "@/lib/format";
 import type {
   OfficerChatMessage,
   OfficerPendingAction,
@@ -90,6 +90,20 @@ function voiceErrorKey(code: string): string {
     default:
       return "aiIntake.sttErrUnavailable";
   }
+}
+
+function formatRelativeTime(iso: string, t: (key: string, vars?: Record<string, string | number>) => string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return t("officerAssistant.relJustNow");
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return t("officerAssistant.relMinutes", { n: diffMin });
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return t("officerAssistant.relHours", { n: diffHr });
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return t("officerAssistant.relDays", { n: diffDay });
+  return iso.slice(0, 10);
 }
 
 export default function OfficerAssistantView({
@@ -206,7 +220,7 @@ export default function OfficerAssistantView({
           void loadSessions();
         }
       } catch {
-        // Non-blocking: chat still functions even if history migration is pending.
+        // Non-blocking error handling
       }
     },
     [loadSessions, sessionTitle, t],
@@ -595,19 +609,23 @@ export default function OfficerAssistantView({
   };
 
   const renderHistoryContent = () => (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-4 py-3.5">
-        <h3 className="flex items-center gap-2 font-serif text-sm font-semibold text-fg">
-          <History className="h-4 w-4 text-info-text" aria-hidden="true" />
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3.5">
+        <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-fg-secondary">
+          <History className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
           {t("officerAssistant.historyTitle")}
-        </h3>
-        <Button type="button" variant="secondary" size="sm" onClick={handleNewChat}>
+        </span>
+        <button
+          type="button"
+          onClick={handleNewChat}
+          className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-surface-subtle"
+        >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           {t("officerAssistant.newChatBtn")}
-        </Button>
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         {historyLoading ? (
           <div className="flex items-center gap-2 p-2 text-xs text-fg-muted">
             <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -620,7 +638,7 @@ export default function OfficerAssistantView({
         ) : sessions.length === 0 ? (
           <p className="p-2 text-xs text-fg-muted">{t("officerAssistant.historyEmpty")}</p>
         ) : (
-          <ul className="space-y-1.5">
+          <ul className="space-y-1">
             {sessions.map((s) => {
               const active = s.id === sessionId;
               const isRenaming = renamingId === s.id;
@@ -628,14 +646,14 @@ export default function OfficerAssistantView({
                 <li
                   key={s.id}
                   className={cn(
-                    "group rounded-xl border px-3 py-2 transition-colors",
+                    "group rounded-xl border px-2.5 py-2 transition-colors",
                     active
                       ? "border-accent-ring bg-accent-soft"
                       : "border-transparent hover:border-border-subtle hover:bg-surface-elevated",
                   )}
                 >
                   {isRenaming ? (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <input
                         type="text"
                         value={renameDraft}
@@ -666,7 +684,7 @@ export default function OfficerAssistantView({
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => void handleOpenSession(s)}
@@ -674,10 +692,11 @@ export default function OfficerAssistantView({
                       >
                         <p className="truncate text-xs font-medium text-fg">{s.title}</p>
                         <p className="mt-0.5 text-[11px] text-fg-muted">
-                          {formatDate(s.updatedAt.slice(0, 10), locale)}
+                          {formatRelativeTime(s.updatedAt, t)}
                         </p>
                       </button>
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
+                      {/* Always visible on mobile/touch; reveal on hover/focus on desktop */}
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
                         <button
                           type="button"
                           onClick={() => {
@@ -687,7 +706,7 @@ export default function OfficerAssistantView({
                           aria-label={t("officerAssistant.renameAria")}
                           className="rounded p-1 text-fg-muted hover:bg-surface hover:text-fg"
                         >
-                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -695,7 +714,7 @@ export default function OfficerAssistantView({
                           aria-label={t("officerAssistant.deleteAria")}
                           className="rounded p-1 text-fg-muted hover:bg-danger-soft hover:text-danger-text"
                         >
-                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -721,7 +740,7 @@ export default function OfficerAssistantView({
               card.masked
                 ? "border-warning-ring bg-warning-soft text-warning-text"
                 : card.allowed
-                  ? "border-border-subtle bg-surface-elevated text-fg-secondary"
+                  ? "border-border-subtle bg-surface text-fg-secondary"
                   : "border-danger-ring bg-danger-soft text-danger-text",
             )}
           >
@@ -729,7 +748,7 @@ export default function OfficerAssistantView({
               <Wrench className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>{card.toolName}</span>
               {card.masked && (
-                <span className="rounded bg-surface/80 px-1.5 py-0.5 text-[10px] font-sans">
+                <span className="rounded bg-surface/80 px-1.5 py-0.5 font-sans text-[10px]">
                   {t("officerOps.intelMaskedBadge")}
                 </span>
               )}
@@ -805,101 +824,100 @@ export default function OfficerAssistantView({
     );
   };
 
+  const canSend = input.trim().length > 0 && !busy && voice.status !== "transcribing";
+
   return (
-    <div className="space-y-5">
-      {/* Top context toolbar */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-border-subtle bg-surface p-4 shadow-card sm:flex-row sm:items-end sm:justify-between sm:p-5">
-        <div className="flex min-w-0 flex-1 items-end gap-2.5">
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-app-bg">
+      {/* Desktop persistent left history column */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-border-subtle bg-surface lg:flex xl:w-72">
+        {renderHistoryContent()}
+      </aside>
+
+      {/* Mobile history slide-over drawer */}
+      {historyDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
+            onClick={() => setHistoryDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex h-full w-80 max-w-[86vw] flex-col bg-surface shadow-elevated">
+            <div className="flex h-12 shrink-0 items-center justify-end border-b border-border-subtle px-3">
+              <button
+                type="button"
+                onClick={() => setHistoryDrawerOpen(false)}
+                aria-label={t("common.close")}
+                className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-elevated hover:text-fg"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">{renderHistoryContent()}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Middle chat column: slim top bar + scrollable messages + pinned bottom composer */}
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-app-bg">
+        {/* Slim Active Case + Summarize bar (with History trigger on mobile) */}
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface/90 px-3 sm:px-4">
           <button
             type="button"
             onClick={() => setHistoryDrawerOpen(true)}
-            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-border-subtle bg-surface-elevated px-3 text-sm font-medium text-fg-secondary hover:border-border-strong hover:text-fg lg:hidden"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 text-xs font-medium text-fg-secondary hover:border-border-strong hover:text-fg lg:hidden"
             aria-label={t("officerAssistant.historyTitle")}
           >
-            <History className="h-4 w-4" aria-hidden="true" />
+            <History className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{t("officerAssistant.historyTitle")}</span>
           </button>
 
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <label
-              htmlFor="assistant-case"
-              className="block text-xs font-medium uppercase tracking-wide text-fg-muted"
-            >
-              {t("officerAssistant.caseLabel")}
-            </label>
-            <select
-              id="assistant-case"
-              value={selectedCaseId}
-              onChange={(e) => setSelectedCaseId(e.target.value)}
-              className="h-11 w-full rounded-xl border border-border-subtle bg-surface-elevated px-3.5 text-sm text-fg focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-            >
-              <option value="">{t("officerAssistant.noCaseSelected")}</option>
-              {cases.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.id} — {c.title} ({c.status})
-                </option>
-              ))}
-            </select>
-          </div>
+          <label htmlFor="assistant-case" className="sr-only">
+            {t("officerAssistant.caseLabel")}
+          </label>
+          <select
+            id="assistant-case"
+            value={selectedCaseId}
+            onChange={(e) => setSelectedCaseId(e.target.value)}
+            className="h-8 min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 text-xs text-fg focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 sm:max-w-md sm:text-sm"
+          >
+            <option value="">{t("officerAssistant.noCaseSelected")}</option>
+            {cases.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.id} — {c.title} ({c.status})
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={busy || !selectedCaseId}
+            onClick={() => void runTurn("summarize", messages)}
+            aria-label={t("officerAssistant.summarizeBtn")}
+            title={t("officerAssistant.summarizeBtn")}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-surface-elevated disabled:text-fg-muted disabled:ring-1 disabled:ring-border-subtle"
+          >
+            {busy ? (
+              <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">{t("officerAssistant.summarizeBtn")}</span>
+          </button>
         </div>
 
-        <Button
-          type="button"
-          variant="primary"
-          size="lg"
-          disabled={busy || !selectedCaseId}
-          onClick={() => void runTurn("summarize", messages)}
-        >
-          {busy ? (
-            <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-          )}
-          {t("officerAssistant.summarizeBtn")}
-        </Button>
-      </section>
-
-      {/* Main layout: desktop history sidebar + chat column */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
-        <aside className="hidden h-[580px] overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card lg:block">
-          {renderHistoryContent()}
-        </aside>
-
-        {/* Mobile history drawer */}
-        {historyDrawerOpen && (
-          <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
-            <div
-              className="fixed inset-0 bg-black/50"
-              onClick={() => setHistoryDrawerOpen(false)}
-              aria-hidden="true"
-            />
-            <div className="relative z-10 flex h-full w-80 max-w-[88vw] flex-col bg-surface shadow-elevated">
-              <div className="flex justify-end border-b border-border-subtle px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => setHistoryDrawerOpen(false)}
-                  aria-label={t("common.close")}
-                  className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-elevated"
-                >
-                  <X className="h-5 w-5" aria-hidden="true" />
-                </button>
-              </div>
-              <div className="min-h-0 flex-1">{renderHistoryContent()}</div>
-            </div>
-          </div>
-        )}
-
-        <section className="flex h-[580px] flex-col overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-card">
-          <div className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
+        {/* Scrollable message list */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
+          <div className="mx-auto flex min-h-full max-w-3xl flex-col gap-5">
             {messages.length === 0 && !busy ? (
-              <div className="flex h-full flex-col items-center justify-center py-10 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-info-soft text-info-text">
-                  <Bot className="h-6 w-6" aria-hidden="true" />
+              <div className="my-auto flex flex-col items-center justify-center px-2 py-8 text-center">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-info-soft text-info-text">
+                  <Bot className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <h3 className="mt-4 font-serif text-xl font-semibold text-fg">
+                <h2 className="mt-3 font-serif text-lg font-semibold text-fg">
                   {t("officerAssistant.emptyTitle")}
-                </h3>
-                <p className="mt-2 max-w-md text-sm leading-relaxed text-fg-secondary">
-                  {t("officerAssistant.emptyDesc")}
+                </h2>
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-fg-muted sm:text-sm">
+                  {t("officerAssistant.emptyShortDesc")}
                 </p>
               </div>
             ) : (
@@ -913,12 +931,12 @@ export default function OfficerAssistantView({
                 >
                   {msg.role === "user" ? (
                     editingMessageId === msg.id ? (
-                      <div className="w-full max-w-[85%] space-y-2 rounded-2xl border border-brand-500 bg-surface-elevated p-3">
+                      <div className="w-full max-w-[88%] space-y-2 rounded-2xl border border-brand-500 bg-surface p-3 shadow-sm">
                         <textarea
                           value={editDraft}
                           onChange={(e) => setEditDraft(e.target.value)}
                           rows={3}
-                          className="w-full resize-none rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm text-fg focus:outline-none"
+                          className="w-full resize-none rounded-lg border border-border-subtle bg-surface-elevated px-3 py-2 text-sm text-fg focus:outline-none"
                         />
                         <div className="flex justify-end gap-2">
                           <Button
@@ -941,7 +959,7 @@ export default function OfficerAssistantView({
                         </div>
                       </div>
                     ) : (
-                      <div className="group flex max-w-[85%] items-start gap-2">
+                      <div className="group flex max-w-[88%] items-start gap-1.5 sm:max-w-[80%]">
                         <button
                           type="button"
                           disabled={busy}
@@ -951,17 +969,17 @@ export default function OfficerAssistantView({
                           }}
                           aria-label={t("officerAssistant.editMessageAria")}
                           title={t("officerAssistant.editMessageAria")}
-                          className="mt-2 rounded-lg p-1.5 text-fg-muted opacity-0 transition-opacity hover:bg-surface-elevated hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 disabled:hidden"
+                          className="mt-2 rounded-lg p-1.5 text-fg-muted opacity-100 transition-opacity hover:bg-surface hover:text-fg focus-visible:opacity-100 disabled:hidden lg:opacity-0 lg:group-hover:opacity-100"
                         >
                           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
-                        <div className="rounded-2xl bg-surface-elevated px-4 py-3 text-sm text-fg">
+                        <div className="rounded-2xl border border-border-subtle bg-surface px-4 py-2.5 text-sm text-fg shadow-xs">
                           {msg.content}
                         </div>
                       </div>
                     )
                   ) : (
-                    <div className="max-w-[94%] space-y-2.5">
+                    <div className="w-full space-y-2.5">
                       {msg.withheldSensitive && (
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-danger-ring bg-danger-soft px-3 py-1 text-xs font-semibold text-danger-text">
                           <Lock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1014,7 +1032,7 @@ export default function OfficerAssistantView({
             )}
 
             {busy && (
-              <div className="max-w-[94%] space-y-2.5">
+              <div className="w-full space-y-2.5">
                 {streamingSensitive && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-danger-ring bg-danger-soft px-3 py-1 text-xs font-semibold text-danger-text">
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1041,7 +1059,7 @@ export default function OfficerAssistantView({
             )}
 
             {feedbackToast && (
-              <p className="inline-flex rounded-full bg-accent-soft px-3 py-1 text-xs font-medium text-accent-text">
+              <p className="inline-flex w-fit rounded-full bg-accent-soft px-3 py-1 text-xs font-medium text-accent-text">
                 {feedbackToast}
               </p>
             )}
@@ -1057,9 +1075,11 @@ export default function OfficerAssistantView({
             )}
             <div ref={bottomRef} />
           </div>
+        </div>
 
-          {/* Composer */}
-          <form onSubmit={handleSubmit} className="border-t border-border-subtle p-3.5 sm:p-4">
+        {/* Fixed bottom single rounded composer box */}
+        <div className="shrink-0 bg-app-bg px-3 pb-3 pt-2 sm:px-6 sm:pb-4">
+          <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
             {transcriptNotice && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-info-soft px-3 py-1.5 text-xs text-info-text">
                 <span>{t("aiIntake.transcriptNotice")}</span>
@@ -1082,9 +1102,9 @@ export default function OfficerAssistantView({
               </div>
             )}
 
-            <div className="flex items-end gap-2 rounded-2xl border border-border-subtle bg-surface-elevated px-3 py-2 focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/20">
+            <div className="flex items-end gap-2 rounded-3xl border border-border-subtle bg-surface px-3.5 py-2 shadow-card transition-colors focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/20">
               {voice.status === "recording" ? (
-                <div className="flex h-10 flex-1 items-center gap-2">
+                <div className="flex h-9 flex-1 items-center gap-2">
                   <div className="flex flex-1 items-center gap-0.5 overflow-hidden">
                     {voice.levels.map((lvl, i) => (
                       <span
@@ -1094,14 +1114,14 @@ export default function OfficerAssistantView({
                       />
                     ))}
                   </div>
-                  <span className="shrink-0 text-xs font-mono text-fg-muted">
+                  <span className="shrink-0 font-mono text-xs text-fg-muted">
                     {voice.secondsElapsed}s
                   </span>
                   <button
                     type="button"
                     onClick={voice.cancelRecording}
                     aria-label={t("aiIntake.micCancelBtn")}
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-border-subtle bg-surface text-fg-secondary hover:text-danger-text"
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-border-subtle bg-surface-elevated text-fg-secondary hover:text-danger-text"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1128,7 +1148,7 @@ export default function OfficerAssistantView({
                         : t("officerAssistant.inputPlaceholder")
                     }
                     disabled={busy || voice.status === "transcribing"}
-                    className="max-h-36 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-sm text-fg placeholder:text-fg-muted focus:outline-none"
+                    className="max-h-36 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed text-fg placeholder:text-fg-muted focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                   />
 
                   <button
@@ -1137,7 +1157,7 @@ export default function OfficerAssistantView({
                     onClick={() => void voice.startRecording(locale)}
                     aria-label={t("aiIntake.micStartAria")}
                     title={t("aiIntake.micStartAria")}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-secondary transition-colors hover:bg-surface hover:text-fg disabled:opacity-50"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-secondary transition-colors hover:bg-surface-elevated hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {voice.status === "transcribing" ? (
                       <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -1159,20 +1179,20 @@ export default function OfficerAssistantView({
                   ) : (
                     <button
                       type="submit"
-                      disabled={!input.trim()}
+                      disabled={!canSend}
                       aria-label={t("officerAssistant.sendBtn")}
                       title={t("officerAssistant.sendBtn")}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition-colors hover:bg-brand-700 disabled:cursor-not-allowed disabled:border disabled:border-border-subtle disabled:bg-surface-elevated disabled:text-fg-muted disabled:hover:bg-surface-elevated"
                     >
-                      <SendHorizontal className="h-4 w-4" aria-hidden="true" />
+                      <ArrowUp className="h-4 w-4" aria-hidden="true" />
                     </button>
                   )}
                 </>
               )}
             </div>
           </form>
-        </section>
-      </div>
+        </div>
+      </section>
 
       {/* Delete confirmation dialog */}
       <Dialog

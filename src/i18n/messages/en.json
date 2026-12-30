@@ -993,7 +993,12 @@
     "actionStatus_executed": "Executed",
     "actionStatus_cancelled": "Cancelled",
     "actionStatus_blocked": "Blocked by policy",
-    "actionStatus_failed": "Failed"
+    "actionStatus_failed": "Failed",
+    "emptyShortDesc": "Select a case above to summarize, or ask about overdue SLAs, duplicates, and past resolutions.",
+    "relJustNow": "Just now",
+    "relMinutes": "{n}m ago",
+    "relHours": "{n}h ago",
+    "relDays": "{n}d ago"
   },
   "officerError": {
     "title": "Service temporarily unavailable",

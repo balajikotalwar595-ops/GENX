@@ -993,7 +993,12 @@
     "actionStatus_executed": "निष्पादित",
     "actionStatus_cancelled": "रद्द",
     "actionStatus_blocked": "नीति द्वारा रोका गया",
-    "actionStatus_failed": "विफल"
+    "actionStatus_failed": "विफल",
+    "emptyShortDesc": "सारांश के लिए ऊपर केस चुनें या अतिदेय SLA, डुप्लीकेट व पुराने समाधान पूछें।",
+    "relJustNow": "अभी",
+    "relMinutes": "{n} मि. पहले",
+    "relHours": "{n} घं. पहले",
+    "relDays": "{n} दि. पहले"
   },
   "officerError": {
     "title": "सेवा अस्थायी रूप से अनुपलब्ध है",

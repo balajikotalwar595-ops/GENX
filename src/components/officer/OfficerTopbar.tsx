@@ -199,7 +199,7 @@ export default function OfficerTopbar({
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border-subtle bg-surface/92 backdrop-blur supports-[backdrop-filter]:bg-surface/82">
+    <header className="sticky top-0 z-30 shrink-0 border-b border-border-subtle bg-surface/92 backdrop-blur supports-[backdrop-filter]:bg-surface/82">
       <div className="flex h-16 items-center gap-2.5 px-4 sm:gap-3 sm:px-6 lg:px-8">
         <button
           type="button"

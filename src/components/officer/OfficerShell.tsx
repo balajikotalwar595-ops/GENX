@@ -6,6 +6,7 @@ import OfficerSidebar from "./OfficerSidebar";
 import OfficerTopbar from "./OfficerTopbar";
 import { officerNavItems } from "@/data/officer";
 import { useI18n } from "@/i18n/provider";
+import { cn } from "@/lib/format";
 import {
   loadOfficerDismissedIds,
   loadOfficerReadIds,
@@ -22,6 +23,7 @@ interface OfficerShellProps {
   pageTitle?: string;
   pageTitleKey?: string;
   pageTitleVars?: Record<string, string | number>;
+  fullHeight?: boolean;
   children: ReactNode;
 }
 
@@ -46,6 +48,7 @@ export default function OfficerShell({
   pageTitle,
   pageTitleKey = "pages.officerDashboard",
   pageTitleVars,
+  fullHeight = false,
   children,
 }: OfficerShellProps) {
   const pathname = usePathname();
@@ -135,7 +138,12 @@ export default function OfficerShell({
   }, [sidebarOpen]);
 
   return (
-    <div className="min-h-screen bg-app-bg text-fg">
+    <div
+      className={cn(
+        "bg-app-bg text-fg",
+        fullHeight ? "flex h-dvh flex-col overflow-hidden" : "min-h-screen",
+      )}
+    >
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
@@ -149,7 +157,12 @@ export default function OfficerShell({
         onClose={() => setSidebarOpen(false)}
       />
 
-      <div className="flex min-h-screen min-w-0 flex-col lg:pl-64">
+      <div
+        className={cn(
+          "flex min-w-0 flex-col lg:pl-64",
+          fullHeight ? "h-dvh min-h-0 overflow-hidden" : "min-h-screen",
+        )}
+      >
         <OfficerTopbar
           pageTitle={resolvedTitle}
           breadcrumbCurrent={resolvedTitle}
@@ -163,13 +176,19 @@ export default function OfficerShell({
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
+          className={
+            fullHeight
+              ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden focus:outline-none"
+              : "mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
+          }
         >
           {children}
         </main>
-        <footer className="border-t border-border-subtle bg-surface/70 px-4 py-4 text-center text-xs text-fg-muted sm:px-6 lg:px-8">
-          {t("common.footerOfficer")}
-        </footer>
+        {!fullHeight && (
+          <footer className="border-t border-border-subtle bg-surface/70 px-4 py-4 text-center text-xs text-fg-muted sm:px-6 lg:px-8">
+            {t("common.footerOfficer")}
+          </footer>
+        )}
       </div>
     </div>
   );

@@ -993,7 +993,12 @@
     "actionStatus_executed": "पूर्ण झाले",
     "actionStatus_cancelled": "रद्द",
     "actionStatus_blocked": "धोरणाने थांबवले",
-    "actionStatus_failed": "अयशस्वी"
+    "actionStatus_failed": "अयशस्वी",
+    "emptyShortDesc": "सारांशासाठी वर प्रकरण निवडा किंवा मुदतबाह्य SLA, डुप्लिकेट व जुनी निराकरणे विचारा.",
+    "relJustNow": "आत्ताच",
+    "relMinutes": "{n} मि. पूर्वी",
+    "relHours": "{n} ता. पूर्वी",
+    "relDays": "{n} दि. पूर्वी"
   },
   "officerError": {
     "title": "सेवा तात्पुरती अनुपलब्ध आहे",
