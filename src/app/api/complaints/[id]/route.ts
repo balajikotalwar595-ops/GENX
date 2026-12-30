@@ -45,16 +45,18 @@ export async function GET(request: Request, context: RouteContext) {
       return secureJson({ error: "Complaint not found" }, 404);
     }
 
-    const rawComplaint = await findComplaintInDb(owner.id);
-    if (!rawComplaint) {
-      return secureJson({ error: "Complaint not found" }, 404);
-    }
-
     const strictOwner = isOwnerStrict(
       auth.user,
       owner.submittedByUid,
       owner.submittedByEmail,
     );
+    const rawComplaint = await findComplaintInDb(owner.id, {
+      maskSensitiveForNonOwner: !strictOwner,
+    });
+    if (!rawComplaint) {
+      return secureJson({ error: "Complaint not found" }, 404);
+    }
+
     const complaint = stripSubmitterPiiForNonOwner(rawComplaint, strictOwner);
 
     return secureJson(

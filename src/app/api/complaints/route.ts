@@ -37,6 +37,7 @@ export async function GET(request: NextRequest) {
     if (auth.user.role === "OFFICER") {
       const complaints = await listComplaintsFromDb(
         emailParam ? { email: emailParam } : undefined,
+        { maskSensitiveForNonOwner: true },
       );
       const sanitized = complaints.map((item) => {
         const ownsByEmail =

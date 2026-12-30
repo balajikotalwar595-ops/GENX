@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
 import { getPrisma } from "@/backend/database/prisma";
+import { redactPiiForLlm } from "@/backend/security/piiRedactor";
+import {
+  formatMaskedTalukaLocation,
+  resolveTalukaCentroid,
+  stripSensitiveEvidenceMetadata,
+} from "@/backend/security/sensitiveMasking";
 import {
   generateCandidateComplaintId,
   type ComplaintIdLocationInput,
@@ -9,6 +15,7 @@ import {
   runComplaintIntelligencePipeline,
   type ComplaintIntelligenceOutput,
 } from "@/backend/services/complaintIntelligenceService";
+import { evaluateEmergencyOnly } from "@/backend/services/intakePolicyGate";
 import { emitCitizenAndOutboxNotifications } from "@/backend/services/notificationOutboxService";
 import type { CreateComplaintPayload } from "@/backend/validators/complaint";
 import type { Prisma } from "@/generated/prisma/client";
@@ -87,24 +94,38 @@ async function fetchOneRaw(idOrTicket: string) {
     include: {
       evidence: { orderBy: { createdAt: "asc" } },
       timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: {
+        select: { sensitive: true, identityHiding: true, taluka: true },
+      },
     },
   });
 }
 
 function mapComplaintToDetail(
   row: NonNullable<PrismaComplaintWithRelations>,
+  options?: { maskSensitiveForNonOwner?: boolean },
 ): ComplaintDetail {
+  const isProtected =
+    Boolean(options?.maskSensitiveForNonOwner) &&
+    Boolean(row.policyState?.sensitive || row.policyState?.identityHiding);
+  const maskedLoc = isProtected
+    ? formatMaskedTalukaLocation(row.policyState?.taluka)
+    : null;
+  const coords = isProtected
+    ? resolveTalukaCentroid(row.policyState?.taluka)
+    : { lat: row.lat, lng: row.lng };
+
   return {
     id: row.id,
     ticketCode: row.ticketCode,
-    title: row.title,
-    description: row.description,
+    title: isProtected ? redactPiiForLlm(row.title) : row.title,
+    description: isProtected ? redactPiiForLlm(row.description) : row.description,
     category: row.category as ComplaintCategory,
     priority: row.priority as ComplaintPriority,
     status: row.status as ComplaintStatus,
-    ward: row.ward,
-    location: row.location,
-    landmark: row.landmark ?? undefined,
+    ward: maskedLoc ? maskedLoc.ward : row.ward,
+    location: maskedLoc ? maskedLoc.location : row.location,
+    landmark: maskedLoc ? undefined : (row.landmark ?? undefined),
     department: row.department,
     submittedOn: toIsoDate(row.createdAt),
     updatedOn: toIsoDate(row.updatedAt),
@@ -113,25 +134,25 @@ function mapComplaintToDetail(
     submittedByEmail: row.submittedByEmail ?? undefined,
     relatedIds: [],
     verificationNote: row.verificationNote,
-    coordinates: {
-      lat: row.lat,
-      lng: row.lng,
-    },
-    evidence: row.evidence.map((ev) => ({
-      id: ev.id,
-      fileName: ev.fileName,
-      kind: ev.kind === "Document" ? "Document" : "Photo",
-      sizeLabel: ev.sizeLabel,
-      note: ev.note,
-      mimeType: ev.mimeType ?? undefined,
-      previewDataUrl: ev.previewDataUrl ?? undefined,
-      metadata: (ev.metadataJson as EvidenceMetadata | null) ?? undefined,
-    })),
+    coordinates: coords,
+    evidence: row.evidence.map((ev) => {
+      const rawMeta = (ev.metadataJson as EvidenceMetadata | null) ?? undefined;
+      return {
+        id: ev.id,
+        fileName: ev.fileName,
+        kind: ev.kind === "Document" ? "Document" : "Photo",
+        sizeLabel: ev.sizeLabel,
+        note: ev.note,
+        mimeType: ev.mimeType ?? undefined,
+        previewDataUrl: ev.previewDataUrl ?? undefined,
+        metadata: isProtected ? stripSensitiveEvidenceMetadata(rawMeta) : rawMeta,
+      };
+    }),
     timeline: row.timeline.map((step) => ({
       id: step.id,
       step: step.step as TimelineEntry["step"],
       label: step.label,
-      description: step.description,
+      description: isProtected ? redactPiiForLlm(step.description) : step.description,
       date: step.date ?? undefined,
       state: step.state as TimelineEntry["state"],
     })),
@@ -170,10 +191,13 @@ export async function getComplaintOwnership(idOrTicket: string): Promise<{
   });
 }
 
-export async function listComplaintsFromDb(filter?: {
-  uid?: string;
-  email?: string;
-}): Promise<ComplaintDetail[]> {
+export async function listComplaintsFromDb(
+  filter?: {
+    uid?: string;
+    email?: string;
+  },
+  options?: { maskSensitiveForNonOwner?: boolean },
+): Promise<ComplaintDetail[]> {
   const prisma = getPrisma();
   const clauses: Array<Record<string, unknown>> = [];
   if (filter?.uid?.trim()) {
@@ -194,17 +218,23 @@ export async function listComplaintsFromDb(filter?: {
     include: {
       evidence: { orderBy: { createdAt: "asc" } },
       timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: {
+        select: { sensitive: true, identityHiding: true, taluka: true },
+      },
     },
   });
-  return rows.map(mapComplaintToDetail);
+  return rows.map((r) => mapComplaintToDetail(r, options));
 }
 
-export async function findComplaintInDb(idOrTicket: string): Promise<ComplaintDetail | null> {
+export async function findComplaintInDb(
+  idOrTicket: string,
+  options?: { maskSensitiveForNonOwner?: boolean },
+): Promise<ComplaintDetail | null> {
   const cleaned = idOrTicket.trim();
   if (!cleaned) return null;
 
   const exact = await fetchOneRaw(cleaned);
-  return exact ? mapComplaintToDetail(exact) : null;
+  return exact ? mapComplaintToDetail(exact, options) : null;
 }
 
 export interface CreatedComplaintWithIntelligence {
@@ -236,6 +266,14 @@ export async function createComplaintWithIntelligenceInDb(
     answersJson: payload.answersJson,
     submittedAt,
   });
+
+  const precheck = evaluateEmergencyOnly([payload.title, payload.description], "en");
+  const isProtectedOnIngest = Boolean(
+    policy.sensitive || policy.identityHiding || precheck.needsHumanReview,
+  );
+  if (isProtectedOnIngest) {
+    policy.needsHumanReview = true;
+  }
 
   const department = policy.departmentName || fallbackDepartment;
   const id = await generateUniqueComplaintId({
@@ -272,17 +310,22 @@ export async function createComplaintWithIntelligenceInDb(
         "Submitted by citizen. Resolution verification will open once the assigned department completes field action.",
       createdAt: submittedAt,
       evidence: {
-        create: payload.evidence.map((ev) => ({
-          fileName: ev.fileName,
-          kind: ev.kind,
-          sizeLabel: ev.sizeLabel,
-          note: ev.note,
-          mimeType: ev.mimeType ?? ev.metadata?.mimeType ?? null,
-          previewDataUrl: ev.previewDataUrl ?? null,
-          metadataJson: ev.metadata
-            ? (ev.metadata as unknown as Prisma.InputJsonValue)
-            : undefined,
-        })),
+        create: payload.evidence.map((ev) => {
+          const sanitizedMeta = isProtectedOnIngest
+            ? stripSensitiveEvidenceMetadata(ev.metadata)
+            : ev.metadata;
+          return {
+            fileName: ev.fileName,
+            kind: ev.kind,
+            sizeLabel: ev.sizeLabel,
+            note: ev.note,
+            mimeType: ev.mimeType ?? sanitizedMeta?.mimeType ?? null,
+            previewDataUrl: ev.previewDataUrl ?? null,
+            metadataJson: sanitizedMeta
+              ? (sanitizedMeta as unknown as Prisma.InputJsonValue)
+              : undefined,
+          };
+        }),
       },
       timeline: {
         create: [
@@ -331,6 +374,9 @@ export async function createComplaintWithIntelligenceInDb(
     include: {
       evidence: { orderBy: { createdAt: "asc" } },
       timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: {
+        select: { sensitive: true, identityHiding: true, taluka: true },
+      },
     },
   });
 

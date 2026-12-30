@@ -45,12 +45,14 @@ export default async function CitizenComplaintDetailPage({
     notFound();
   }
 
-  const rawComplaint = await findComplaintInDb(owner.id);
+  const strictOwner = isOwnerStrict(session, owner.submittedByUid, owner.submittedByEmail);
+  const rawComplaint = await findComplaintInDb(owner.id, {
+    maskSensitiveForNonOwner: !strictOwner,
+  });
   if (!rawComplaint) {
     notFound();
   }
 
-  const strictOwner = isOwnerStrict(session, owner.submittedByUid, owner.submittedByEmail);
   const complaint = stripSubmitterPiiForNonOwner(rawComplaint, strictOwner);
 
   return (

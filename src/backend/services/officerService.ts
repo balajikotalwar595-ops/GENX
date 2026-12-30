@@ -1,5 +1,11 @@
 import { getPrisma } from "@/backend/database/prisma";
 import { stripControlChars } from "@/backend/security/apiGuard";
+import { redactPiiForLlm } from "@/backend/security/piiRedactor";
+import {
+  formatMaskedTalukaLocation,
+  resolveTalukaCentroid,
+  stripSensitiveEvidenceMetadata,
+} from "@/backend/security/sensitiveMasking";
 import { emitCitizenAndOutboxNotifications } from "@/backend/services/notificationOutboxService";
 import { REAL_DEPARTMENTS } from "@/lib/departments";
 import type {
@@ -133,6 +139,14 @@ async function fetchComplaintsWithRelations() {
     include: {
       evidence: { orderBy: { createdAt: "asc" } },
       timeline: { orderBy: { stepOrder: "asc" } },
+      policyState: {
+        select: {
+          sensitive: true,
+          identityHiding: true,
+          taluka: true,
+          categoryId: true,
+        },
+      },
     },
   });
 }
@@ -144,10 +158,20 @@ function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
   const workflowStatus = (row.workflowStatus as OfficerWorkflowStatus) || "Under Review";
   const status = (row.status as ComplaintStatus) || workflowToCitizenStatus(workflowStatus);
   const sla = computeSlaMeta(row.createdAt, priority, workflowStatus, status);
+  const isProtected = Boolean(row.policyState?.sensitive || row.policyState?.identityHiding);
+  const maskedLoc = isProtected ? formatMaskedTalukaLocation(row.policyState?.taluka) : null;
+  const effectiveWard = maskedLoc ? maskedLoc.ward : row.ward;
+  const effectiveLocation = maskedLoc ? maskedLoc.location : row.location;
+  const effectiveLandmark = maskedLoc ? undefined : (row.landmark ?? undefined);
+  const effectiveCoords = isProtected
+    ? resolveTalukaCentroid(row.policyState?.taluka)
+    : { lat: row.lat, lng: row.lng };
 
   // Privacy enforcement: NEVER expose complainant name, email, or UID on the Officer Portal.
-  // Only complaint-related identifiers and routing context are shown to officers.
-  const citizenDetailsNote = `ID ${row.id} · ${row.category} · ${row.ward} · Verified Portal Filing`;
+  // For sensitive/identityHiding cases, mask street location, landmark, exact home coordinates, and EXIF tags.
+  const citizenDetailsNote = `ID ${row.id} · ${row.category} · ${effectiveWard} · ${
+    isProtected ? "Protected / Identity-Masked Filing" : "Verified Portal Filing"
+  }`;
 
   const verificationOutcome =
     workflowStatus === "Resolved"
@@ -165,13 +189,13 @@ function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
 
   return {
     id: row.id,
-    title: row.title,
-    description: row.description,
+    title: isProtected ? redactPiiForLlm(row.title) : row.title,
+    description: isProtected ? redactPiiForLlm(row.description) : row.description,
     category: row.category as ComplaintCategory,
     department: row.department,
-    ward: row.ward,
-    location: row.location,
-    landmark: row.landmark ?? undefined,
+    ward: effectiveWard,
+    location: effectiveLocation,
+    landmark: effectiveLandmark,
     submittedOn: toIsoDate(row.createdAt),
     updatedOn: toIsoDate(row.updatedAt),
     dueDate: sla.dueDate,
@@ -197,28 +221,28 @@ function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
         : workflowStatus === "Awaiting Verification"
           ? "Submitted for citizen verification"
           : row.verificationNote,
-    evidence: row.evidence.map((ev) => ({
-      id: ev.id,
-      fileName: ev.fileName,
-      kind: ev.kind === "Document" ? "Document" : "Photo",
-      sizeLabel: ev.sizeLabel,
-      note: ev.note,
-      mimeType: ev.mimeType ?? undefined,
-      previewDataUrl: ev.previewDataUrl ?? undefined,
-      metadata: (ev.metadataJson as EvidenceMetadata | null) ?? undefined,
-    })),
+    evidence: row.evidence.map((ev) => {
+      const rawMeta = (ev.metadataJson as EvidenceMetadata | null) ?? undefined;
+      return {
+        id: ev.id,
+        fileName: ev.fileName,
+        kind: ev.kind === "Document" ? "Document" : "Photo",
+        sizeLabel: ev.sizeLabel,
+        note: ev.note,
+        mimeType: ev.mimeType ?? undefined,
+        previewDataUrl: ev.previewDataUrl ?? undefined,
+        metadata: isProtected ? stripSensitiveEvidenceMetadata(rawMeta) : rawMeta,
+      };
+    }),
     timeline: row.timeline.map((step) => ({
       id: step.id,
       step: step.step as TimelineEntry["step"],
       label: step.label,
-      description: step.description,
+      description: isProtected ? redactPiiForLlm(step.description) : step.description,
       date: step.date ?? undefined,
       state: step.state as TimelineEntry["state"],
     })),
-    coordinates: {
-      lat: row.lat,
-      lng: row.lng,
-    },
+    coordinates: effectiveCoords,
   };
 }
 
@@ -431,12 +455,14 @@ export function buildSlaRecords(rawRows: DbComplaintRow[]): SlaRecordItem[] {
     const workflowStatus = (row.workflowStatus as OfficerWorkflowStatus) || "Under Review";
     const status = (row.status as ComplaintStatus) || workflowToCitizenStatus(workflowStatus);
     const sla = computeSlaMeta(row.createdAt, priority, workflowStatus, status);
+    const isProtected = Boolean(row.policyState?.sensitive || row.policyState?.identityHiding);
+    const maskedLoc = isProtected ? formatMaskedTalukaLocation(row.policyState?.taluka) : null;
     return {
       grievanceId: row.id,
-      title: row.title,
+      title: isProtected ? redactPiiForLlm(row.title) : row.title,
       priority,
       department: row.department,
-      ward: row.ward,
+      ward: maskedLoc ? maskedLoc.ward : row.ward,
       workflowStatus,
       submittedOn: toIsoDate(row.createdAt),
       deadlineDate: sla.dueDate,
@@ -543,6 +569,12 @@ export function buildAuditEvents(rawRows: DbComplaintRow[]): AuditTimelineRecord
   const events: AuditTimelineRecord[] = [];
 
   for (const row of rawRows) {
+    const isProtected = Boolean(row.policyState?.sensitive || row.policyState?.identityHiding);
+    const safeWard = isProtected
+      ? formatMaskedTalukaLocation(row.policyState?.taluka).ward
+      : row.ward;
+    const safeTitle = isProtected ? redactPiiForLlm(row.title) : row.title;
+
     events.push({
       id: `AUD-CREATE-${row.id}`,
       eventType: "CREATION",
@@ -550,7 +582,7 @@ export function buildAuditEvents(rawRows: DbComplaintRow[]): AuditTimelineRecord
       grievanceId: row.id,
       actorLabel: "Citizen Portal",
       title: `Complaint ${row.id} registered`,
-      summary: `${row.title} — ${row.ward} (${row.category})`,
+      summary: `${safeTitle} — ${safeWard} (${row.category})`,
     });
 
     if (row.workflowStatus !== "Submitted" && row.workflowStatus !== "Under Review") {
@@ -909,7 +941,9 @@ export async function updateOfficerGrievanceInDb(
     include: {
       evidence: { orderBy: { createdAt: "asc" } },
       timeline: { orderBy: { stepOrder: "asc" } },
-      policyState: { select: { sensitive: true, identityHiding: true } },
+      policyState: {
+        select: { sensitive: true, identityHiding: true, taluka: true, categoryId: true },
+      },
     },
   });
 
