@@ -6,7 +6,7 @@ import {
   secureJson,
 } from "@/backend/security/apiGuard";
 import {
-  createComplaintInDb,
+  createComplaintWithIntelligenceInDb,
   listComplaintsFromDb,
 } from "@/backend/services/complaintService";
 import { createComplaintSchema } from "@/backend/validators/complaint";
@@ -61,8 +61,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const complaint = await createComplaintInDb(parsed.data);
-    return secureJson({ complaint }, 201);
+    const result = await createComplaintWithIntelligenceInDb(parsed.data);
+    // Citizen responses must never expose other people's complaint IDs, titles, or relatedIds.
+    // Full similarCases, duplicateSuggestions, and relatedIds are available on GET /api/officer/grievances/[id].
+    return secureJson(
+      {
+        complaint: {
+          ...result.complaint,
+          relatedIds: [],
+        },
+        policyState: result.policyState,
+        aiStatus: result.aiStatus,
+        auditActions: result.auditActions,
+      },
+      201,
+    );
   } catch (error) {
     console.error("POST /api/complaints failed:", error);
     return secureJson(

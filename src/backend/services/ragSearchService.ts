@@ -72,44 +72,34 @@ interface RawMatchRow {
   cosineDistance: number;
 }
 
-export async function findSimilarGrievances(
-  input: SimilarGrievanceInput,
+export interface SimilarGrievanceByVectorOptions {
+  limit?: number;
+  categoryId?: string;
+  taluka?: string;
+  resolvedOnly?: boolean;
+  modelId?: string;
+}
+
+export async function findSimilarGrievancesByVector(
+  embedding: number[],
+  options: SimilarGrievanceByVectorOptions = {},
 ): Promise<SimilarGrievanceResult> {
-  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY_MISSING");
-  }
-
-  const limit = Math.min(Math.max(Math.trunc(input.limit ?? 5), 1), 20);
-  const sanitizedQuery = redactPiiForLlm(input.query).trim();
-  if (!sanitizedQuery) {
-    throw new Error("EMPTY_QUERY_AFTER_REDACTION");
-  }
-
-  const modelId = getEmbeddingModelId();
-  const google = createGoogleGenerativeAI({ apiKey });
-  const { embedding } = await embed({
-    model: google.embedding(modelId),
-    value: sanitizedQuery,
-    providerOptions: {
-      google: buildGoogleEmbeddingOptions(modelId, "query"),
-    },
-  });
-
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? 5), 1), 20);
+  const modelId = options.modelId ?? getEmbeddingModelId();
   const vectorLiteral = toPgVectorLiteral(embedding);
 
   const conditions: string[] = ['"embedding" IS NOT NULL'];
   const params: unknown[] = [vectorLiteral];
 
-  if (input.categoryId?.trim()) {
-    params.push(input.categoryId.trim());
+  if (options.categoryId?.trim()) {
+    params.push(options.categoryId.trim());
     conditions.push(`"categoryId" = $${params.length}`);
   }
-  if (input.taluka?.trim()) {
-    params.push(input.taluka.trim());
+  if (options.taluka?.trim()) {
+    params.push(options.taluka.trim());
     conditions.push(`LOWER("broadLocationTaluka") = LOWER($${params.length})`);
   }
-  if (input.resolvedOnly) {
+  if (options.resolvedOnly) {
     conditions.push(`"status" IN ('Resolved', 'Closed')`);
   }
 
@@ -215,4 +205,36 @@ export async function findSimilarGrievances(
     count: matches.length,
     matches,
   };
+}
+
+export async function findSimilarGrievances(
+  input: SimilarGrievanceInput,
+): Promise<SimilarGrievanceResult> {
+  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY_MISSING");
+  }
+
+  const sanitizedQuery = redactPiiForLlm(input.query).trim();
+  if (!sanitizedQuery) {
+    throw new Error("EMPTY_QUERY_AFTER_REDACTION");
+  }
+
+  const modelId = getEmbeddingModelId();
+  const google = createGoogleGenerativeAI({ apiKey });
+  const { embedding } = await embed({
+    model: google.embedding(modelId),
+    value: sanitizedQuery,
+    providerOptions: {
+      google: buildGoogleEmbeddingOptions(modelId, "query"),
+    },
+  });
+
+  return findSimilarGrievancesByVector(embedding, {
+    limit: input.limit,
+    categoryId: input.categoryId,
+    taluka: input.taluka,
+    resolvedOnly: input.resolvedOnly,
+    modelId,
+  });
 }
