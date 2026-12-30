@@ -38,7 +38,15 @@ export async function GET(request: NextRequest) {
       const complaints = await listComplaintsFromDb(
         emailParam ? { email: emailParam } : undefined,
       );
-      return secureJson({ complaints }, 200);
+      const sanitized = complaints.map((item) => {
+        const ownsByEmail =
+          Boolean(auth.user.emailVerified && auth.user.email && item.submittedByEmail) &&
+          item.submittedByEmail!.toLowerCase() === auth.user.email!.toLowerCase();
+        return ownsByEmail
+          ? item
+          : { ...item, submittedByName: undefined, submittedByEmail: undefined };
+      });
+      return secureJson({ complaints: sanitized }, 200);
     }
 
     // Citizens may only read their own complaints; block querying someone else's email.
@@ -90,10 +98,13 @@ export async function POST(request: NextRequest) {
     }
 
     // Bind ownership strictly from the cryptographically verified server session.
+    // Persist email ONLY when emailVerified is true.
     const verifiedPayload = {
       ...parsed.data,
       submittedByUid: auth.user.uid,
-      submittedByEmail: auth.user.email ?? undefined,
+      submittedByEmail:
+        auth.user.emailVerified && auth.user.email ? auth.user.email : undefined,
+      submittedByEmailVerified: auth.user.emailVerified,
       submittedByName: auth.user.name ?? parsed.data.submittedByName,
     };
 

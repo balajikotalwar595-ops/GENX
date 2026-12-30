@@ -136,7 +136,7 @@ export async function getPredictiveSlaInsights(): Promise<PredictiveSlaInsights>
           COUNT(*)::int AS "openCount"
         FROM "ComplaintPolicyState" ps
         INNER JOIN "Complaint" c ON c."id" = ps."complaintId"
-        WHERE c."status" NOT IN ('Resolved', 'Closed', 'Rejected')
+        WHERE c."status" NOT IN ('Resolved', 'Closed', 'Rejected', 'Withdrawn')
           AND ps."taluka" <> 'UNCLEAR'
           AND ps."categoryId" <> 'UNSPECIFIED'
         GROUP BY ps."taluka", ps."categoryId", c."category"
@@ -315,7 +315,7 @@ export async function runProactiveSlaSweep(params: { actor: string }): Promise<S
 
   const openComplaints = await prisma.complaint.findMany({
     where: {
-      status: { notIn: ["Resolved", "Closed", "Rejected"] },
+      status: { notIn: ["Resolved", "Closed", "Rejected", "Withdrawn"] },
       policyState: { isNot: null },
     },
     select: {

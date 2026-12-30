@@ -113,18 +113,34 @@ export async function fetchComplaintByIdFromApi(
   }
 }
 
-/** Deletes a complaint from PostgreSQL via DELETE /api/complaints/[id]. */
+export interface DeleteComplaintApiOutcome {
+  ok: boolean;
+  deleted: boolean;
+  withdrawn: boolean;
+  id?: string;
+}
+
+/** Deletes (while Pending & unlinked) or soft-withdraws a complaint via DELETE /api/complaints/[id]. */
 export async function deleteComplaintViaApi(
   idOrTicket: string,
   title?: string,
 ): Promise<boolean> {
+  const outcome = await deleteOrWithdrawComplaintViaApi(idOrTicket, title);
+  return outcome.ok;
+}
+
+export async function deleteOrWithdrawComplaintViaApi(
+  idOrTicket: string,
+  title?: string,
+): Promise<DeleteComplaintApiOutcome> {
   const response = await fetch(`/api/complaints/${encodeURIComponent(idOrTicket)}`, {
     method: "DELETE",
   });
-  if (!response.ok) return false;
+  if (!response.ok) return { ok: false, deleted: false, withdrawn: false };
 
   const data = (await response.json().catch(() => ({}))) as {
     deleted?: boolean;
+    withdrawn?: boolean;
     id?: string;
     ticketCode?: string;
     title?: string;
@@ -132,19 +148,31 @@ export async function deleteComplaintViaApi(
 
   const label = data.id || idOrTicket;
   const finalTitle = data.title || title;
+  const wasWithdrawn = Boolean(data.withdrawn && !data.deleted);
 
-  removeNotificationsForComplaint(data.id || idOrTicket);
+  if (!wasWithdrawn) {
+    removeNotificationsForComplaint(data.id || idOrTicket);
+  }
   addNotification({
-    title: `Complaint Deleted (${label})`,
-    message: finalTitle
-      ? `"${finalTitle}" was deleted from the database.`
-      : `Complaint ${label} was deleted from the database.`,
+    title: wasWithdrawn ? `Complaint Withdrawn (${label})` : `Complaint Deleted (${label})`,
+    message: wasWithdrawn
+      ? finalTitle
+        ? `"${finalTitle}" was marked Withdrawn; policy decisions and audit records remain preserved.`
+        : `Complaint ${label} was marked Withdrawn.`
+      : finalTitle
+        ? `"${finalTitle}" was deleted from the database.`
+        : `Complaint ${label} was deleted from the database.`,
     category: "System",
     href: "/complaints",
   });
 
   notifyComplaintsUpdated();
-  return Boolean(data.deleted);
+  return {
+    ok: Boolean(data.deleted || data.withdrawn),
+    deleted: Boolean(data.deleted),
+    withdrawn: wasWithdrawn,
+    id: data.id,
+  };
 }
 
 /** Legacy local fallback reader (if any older items exist locally). */

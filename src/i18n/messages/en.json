@@ -113,7 +113,8 @@
     "pending": "Pending",
     "inProgress": "In Progress",
     "resolved": "Resolved",
-    "rejected": "Rejected"
+    "rejected": "Rejected",
+    "withdrawn": "Withdrawn"
   },
   "priority": {
     "low": "Low",

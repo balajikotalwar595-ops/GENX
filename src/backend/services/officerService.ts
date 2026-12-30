@@ -59,6 +59,7 @@ function computeSlaMeta(
   createdAt: Date,
   priority: ComplaintPriority,
   workflowStatus: OfficerWorkflowStatus,
+  citizenStatus?: ComplaintStatus,
 ): {
   dueDate: string;
   slaHoursTarget: number;
@@ -70,7 +71,10 @@ function computeSlaMeta(
   const slaHoursTarget = SLA_HOURS_BY_PRIORITY[priority] ?? 96;
   const deadlineMs = createdAt.getTime() + slaHoursTarget * 3600_000;
   const dueDate = toIsoDate(new Date(deadlineMs));
-  const isClosed = workflowStatus === "Resolved" || workflowStatus === "Rejected";
+  const isClosed =
+    workflowStatus === "Resolved" ||
+    workflowStatus === "Rejected" ||
+    citizenStatus === "Withdrawn";
   const remainingHours = isClosed
     ? 0
     : Math.round((deadlineMs - Date.now()) / 3600_000);
@@ -139,7 +143,7 @@ function mapDbRowToOfficerGrievance(row: DbComplaintRow): OfficerGrievanceItem {
   const priority = (row.priority as ComplaintPriority) || "Medium";
   const workflowStatus = (row.workflowStatus as OfficerWorkflowStatus) || "Under Review";
   const status = (row.status as ComplaintStatus) || workflowToCitizenStatus(workflowStatus);
-  const sla = computeSlaMeta(row.createdAt, priority, workflowStatus);
+  const sla = computeSlaMeta(row.createdAt, priority, workflowStatus, status);
 
   // Privacy enforcement: NEVER expose complainant name, email, or UID on the Officer Portal.
   // Only complaint-related identifiers and routing context are shown to officers.
@@ -425,7 +429,8 @@ export function buildSlaRecords(rawRows: DbComplaintRow[]): SlaRecordItem[] {
   return rawRows.map((row) => {
     const priority = (row.priority as ComplaintPriority) || "Medium";
     const workflowStatus = (row.workflowStatus as OfficerWorkflowStatus) || "Under Review";
-    const sla = computeSlaMeta(row.createdAt, priority, workflowStatus);
+    const status = (row.status as ComplaintStatus) || workflowToCitizenStatus(workflowStatus);
+    const sla = computeSlaMeta(row.createdAt, priority, workflowStatus, status);
     return {
       grievanceId: row.id,
       title: row.title,

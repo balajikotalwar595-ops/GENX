@@ -115,7 +115,10 @@ export function computeSlaSnapshotFromState(params: {
     realNow.getTime() + params.demoTimeOffsetHours * 3600_000,
   );
   const isClosed =
-    params.status === "Resolved" || params.status === "Closed" || params.status === "Rejected";
+    params.status === "Resolved" ||
+    params.status === "Closed" ||
+    params.status === "Rejected" ||
+    params.status === "Withdrawn";
 
   const remainingMs = params.dueAt.getTime() - effectiveNow.getTime();
   const remainingHours = isClosed ? 0 : Math.round((remainingMs / 3600_000) * 10) / 10;

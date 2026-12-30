@@ -113,7 +113,8 @@
     "pending": "प्रलंबित",
     "inProgress": "प्रगतीपथावर",
     "resolved": "निराकरण झाले",
-    "rejected": "नाकारले"
+    "rejected": "नाकारले",
+    "withdrawn": "मागे घेतले"
   },
   "priority": {
     "low": "कमी",

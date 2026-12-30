@@ -21,6 +21,10 @@ const STATUS_STYLES: Record<ComplaintStatus, { badge: string; dot: string }> = {
     badge: "bg-danger-soft text-danger-text ring-danger-ring",
     dot: "bg-danger-solid",
   },
+  Withdrawn: {
+    badge: "bg-surface-elevated text-fg-secondary ring-border-subtle",
+    dot: "bg-fg-muted",
+  },
 };
 
 interface StatusBadgeProps {

@@ -22,7 +22,7 @@ import Button from "@/components/ui/Button";
 import Dialog from "@/components/ui/Dialog";
 import {
   COMPLAINTS_UPDATED_EVENT,
-  deleteComplaintViaApi,
+  deleteOrWithdrawComplaintViaApi,
   fetchComplaintByIdFromApi,
   fetchComplaintsFromApi,
 } from "@/lib/complaintStore";
@@ -186,8 +186,18 @@ export default function TrackComplaintClient() {
     if (!match || !isLocalSubmission) return;
     setDeleting(true);
     try {
-      const ok = await deleteComplaintViaApi(match.id, match.title);
-      if (!ok) return;
+      const outcome = await deleteOrWithdrawComplaintViaApi(match.id, match.title);
+      if (!outcome.ok) return;
+      if (outcome.withdrawn) {
+        setSubmittedComplaints((prev) =>
+          prev.map((c) => (c.id === match.id ? { ...c, status: "Withdrawn" } : c)),
+        );
+        setRemoteLookupMatch((prev) =>
+          prev && prev.id === match.id ? { ...prev, status: "Withdrawn" } : prev,
+        );
+        setDeleteDialogOpen(false);
+        return;
+      }
       const remaining = submittedComplaints.filter((c) => c.id !== match.id);
       setSubmittedComplaints(remaining);
       setRemoteLookupMatch(null);

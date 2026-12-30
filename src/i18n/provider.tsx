@@ -112,6 +112,8 @@ export default function LanguageProvider({ children }: { children: ReactNode }) 
           return messages.status.resolved;
         case "Rejected":
           return messages.status.rejected;
+        case "Withdrawn":
+          return messages.status.withdrawn;
       }
     },
     [messages],

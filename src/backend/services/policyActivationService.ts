@@ -917,7 +917,7 @@ export async function activatePolicyVersion(params: {
           ps."originalSubmittedAt"
         FROM "ComplaintPolicyState" ps
         JOIN "Complaint" c ON c."id" = ps."complaintId"
-        WHERE c."status" NOT IN ('Resolved', 'Rejected')
+        WHERE c."status" NOT IN ('Resolved', 'Rejected', 'Withdrawn')
         ORDER BY ps."complaintId" ASC
       `);
 

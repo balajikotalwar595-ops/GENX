@@ -843,7 +843,7 @@ export async function runComplaintIntelligencePipeline(params: {
       LEFT JOIN "ComplaintPolicyState" ps ON ps."complaintId" = c."id"
       WHERE e."model" = $2
         AND c."id" <> $3
-        AND c."status" NOT IN ('Resolved', 'Closed', 'Rejected')
+        AND c."status" NOT IN ('Resolved', 'Closed', 'Rejected', 'Withdrawn')
         AND c."createdAt" >= $4
         AND (e."embedding" <=> $1::vector) <= $5
       ORDER BY (e."embedding" <=> $1::vector) ASC

@@ -1,4 +1,4 @@
-export type ComplaintStatus = "Pending" | "In Progress" | "Resolved" | "Rejected";
+export type ComplaintStatus = "Pending" | "In Progress" | "Resolved" | "Rejected" | "Withdrawn";
 
 export type ComplaintPriority = "Low" | "Medium" | "High" | "Critical";
 

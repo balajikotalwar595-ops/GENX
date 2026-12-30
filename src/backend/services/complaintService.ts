@@ -138,6 +138,18 @@ function mapComplaintToDetail(
   };
 }
 
+export function stripSubmitterPiiForNonOwner(
+  complaint: ComplaintDetail,
+  isStrictOwner: boolean,
+): ComplaintDetail {
+  if (isStrictOwner) return complaint;
+  return {
+    ...complaint,
+    submittedByName: undefined,
+    submittedByEmail: undefined,
+  };
+}
+
 export async function getComplaintOwnership(idOrTicket: string): Promise<{
   id: string;
   submittedByUid: string | null;
@@ -147,25 +159,13 @@ export async function getComplaintOwnership(idOrTicket: string): Promise<{
   const cleaned = idOrTicket.trim();
   if (!cleaned) return null;
 
-  const exact = await prisma.complaint.findFirst({
+  return prisma.complaint.findFirst({
     where: {
       OR: [
         { id: { equals: cleaned, mode: "insensitive" } },
         { ticketCode: { equals: cleaned, mode: "insensitive" } },
       ],
     },
-    select: { id: true, submittedByUid: true, submittedByEmail: true },
-  });
-  if (exact) return exact;
-
-  return prisma.complaint.findFirst({
-    where: {
-      OR: [
-        { id: { contains: cleaned, mode: "insensitive" } },
-        { ticketCode: { contains: cleaned, mode: "insensitive" } },
-      ],
-    },
-    orderBy: { createdAt: "desc" },
     select: { id: true, submittedByUid: true, submittedByEmail: true },
   });
 }
@@ -204,24 +204,7 @@ export async function findComplaintInDb(idOrTicket: string): Promise<ComplaintDe
   if (!cleaned) return null;
 
   const exact = await fetchOneRaw(cleaned);
-  if (exact) return mapComplaintToDetail(exact);
-
-  // Fallback partial match (e.g. searching last 4 digits or partial ticket code)
-  const prisma = getPrisma();
-  const partial = await prisma.complaint.findFirst({
-    where: {
-      OR: [
-        { id: { contains: cleaned, mode: "insensitive" } },
-        { ticketCode: { contains: cleaned, mode: "insensitive" } },
-      ],
-    },
-    orderBy: { createdAt: "desc" },
-    include: {
-      evidence: { orderBy: { createdAt: "asc" } },
-      timeline: { orderBy: { stepOrder: "asc" } },
-    },
-  });
-  return partial ? mapComplaintToDetail(partial) : null;
+  return exact ? mapComplaintToDetail(exact) : null;
 }
 
 export interface CreatedComplaintWithIntelligence {
@@ -234,7 +217,7 @@ export interface CreatedComplaintWithIntelligence {
 }
 
 export async function createComplaintWithIntelligenceInDb(
-  payload: CreateComplaintPayload,
+  payload: CreateComplaintPayload & { submittedByEmailVerified?: boolean },
 ): Promise<CreatedComplaintWithIntelligence> {
   const prisma = getPrisma();
   const category = payload.category as ComplaintCategory;
@@ -368,6 +351,7 @@ export async function createComplaintWithIntelligenceInDb(
     complaintId: created.id,
     recipientUid: created.submittedByUid,
     recipientEmail: created.submittedByEmail,
+    recipientEmailVerified: payload.submittedByEmailVerified,
     type: "SUBMITTED",
     title: `Complaint Registered (${created.id})`,
     message: `Your report "${created.title}" has been registered under ${created.ward} and queued for ${department}.`,
@@ -398,16 +382,83 @@ export async function createComplaintInDb(
   return result.complaint;
 }
 
+export interface DeleteOrWithdrawComplaintResult {
+  deleted: boolean;
+  withdrawn?: boolean;
+  status?: ComplaintStatus;
+  id?: string;
+  ticketCode?: string;
+  title?: string;
+}
+
 export async function deleteComplaintFromDb(
   idOrTicket: string,
-): Promise<{ deleted: boolean; id?: string; ticketCode?: string; title?: string }> {
-  const existing = await fetchOneRaw(idOrTicket);
+): Promise<DeleteOrWithdrawComplaintResult> {
+  const prisma = getPrisma();
+  const cleaned = idOrTicket.trim();
+  if (!cleaned) return { deleted: false };
+
+  const existing = await prisma.complaint.findFirst({
+    where: {
+      OR: [
+        { id: { equals: cleaned, mode: "insensitive" } },
+        { ticketCode: { equals: cleaned, mode: "insensitive" } },
+      ],
+    },
+    select: {
+      id: true,
+      ticketCode: true,
+      title: true,
+      status: true,
+      workflowStatus: true,
+      withdrawnAt: true,
+      incidentLinks: { select: { incidentId: true }, take: 1 },
+      _count: {
+        select: {
+          duplicateSources: { where: { status: "CONFIRMED" } },
+          duplicateTargets: { where: { status: "CONFIRMED" } },
+        },
+      },
+    },
+  });
+
   if (!existing) return { deleted: false };
 
-  const prisma = getPrisma();
-  await prisma.complaint.delete({ where: { id: existing.id } });
+  const isPending =
+    existing.status === "Pending" &&
+    (existing.workflowStatus === "Submitted" || existing.workflowStatus === "Under Review") &&
+    !existing.withdrawnAt;
+  const isUnlinked =
+    existing.incidentLinks.length === 0 &&
+    existing._count.duplicateSources === 0 &&
+    existing._count.duplicateTargets === 0;
+
+  if (isPending && isUnlinked) {
+    await prisma.complaint.delete({ where: { id: existing.id } });
+    return {
+      deleted: true,
+      withdrawn: false,
+      id: existing.id,
+      ticketCode: existing.ticketCode,
+      title: existing.title,
+    };
+  }
+
+  // Soft-withdraw: preserve ComplaintPolicyState, ComplaintPolicyDecision, timelines, and AiAuditLog rows.
+  await prisma.complaint.update({
+    where: { id: existing.id },
+    data: {
+      status: "Withdrawn",
+      withdrawnAt: existing.withdrawnAt ?? new Date(),
+      verificationNote:
+        "Withdrawn by citizen; policy decisions, timeline history, and audit records are preserved.",
+    },
+  });
+
   return {
-    deleted: true,
+    deleted: false,
+    withdrawn: true,
+    status: "Withdrawn",
     id: existing.id,
     ticketCode: existing.ticketCode,
     title: existing.title,

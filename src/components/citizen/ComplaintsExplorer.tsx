@@ -13,7 +13,7 @@ import { SearchInput, SelectFilter } from "@/components/ui/SearchAndFilters";
 import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
 import {
   COMPLAINTS_UPDATED_EVENT,
-  deleteComplaintViaApi,
+  deleteOrWithdrawComplaintViaApi,
   fetchComplaintsFromApi,
 } from "@/lib/complaintStore";
 import { formatDate } from "@/lib/format";
@@ -64,9 +64,18 @@ export default function ComplaintsExplorer() {
     if (!pendingDelete) return;
     setDeleting(true);
     try {
-      const ok = await deleteComplaintViaApi(pendingDelete.id, pendingDelete.title);
-      if (ok) {
+      const outcome = await deleteOrWithdrawComplaintViaApi(
+        pendingDelete.id,
+        pendingDelete.title,
+      );
+      if (outcome.deleted) {
         setSubmittedComplaints((prev) => prev.filter((item) => item.id !== pendingDelete.id));
+      } else if (outcome.withdrawn) {
+        setSubmittedComplaints((prev) =>
+          prev.map((item) =>
+            item.id === pendingDelete.id ? { ...item, status: "Withdrawn" } : item,
+          ),
+        );
       }
       setPendingDelete(null);
     } finally {
@@ -80,6 +89,7 @@ export default function ComplaintsExplorer() {
     { value: "In Progress", label: t("status.inProgress") },
     { value: "Resolved", label: t("status.resolved") },
     { value: "Rejected", label: t("status.rejected") },
+    { value: "Withdrawn", label: t("status.withdrawn") },
   ];
 
   const categoryOptions = [

@@ -32,6 +32,7 @@ model Complaint {
   resolutionSummary String?
   resolutionNotes   String[]            @default([])
   resolvedAt        DateTime?
+  withdrawnAt       DateTime?
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
   evidence         ComplaintEvidence[]

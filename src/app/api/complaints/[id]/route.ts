@@ -1,4 +1,8 @@
-import { isOwnerOrOfficer, requireAuth } from "@/backend/auth/firebaseAuth";
+import {
+  isOwnerOrOfficer,
+  isOwnerStrict,
+  requireAuth,
+} from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   sanitizeRouteId,
@@ -8,6 +12,7 @@ import {
   deleteComplaintFromDb,
   findComplaintInDb,
   getComplaintOwnership,
+  stripSubmitterPiiForNonOwner,
 } from "@/backend/services/complaintService";
 
 export const dynamic = "force-dynamic";
@@ -36,16 +41,21 @@ export async function GET(request: Request, context: RouteContext) {
     }
 
     if (!isOwnerOrOfficer(auth.user, owner.submittedByUid, owner.submittedByEmail)) {
-      return secureJson(
-        { error: "Forbidden. You may only view your own complaints." },
-        403,
-      );
-    }
-
-    const complaint = await findComplaintInDb(owner.id);
-    if (!complaint) {
+      // Return 404 (never 403) to non-owners so foreign complaint IDs cannot be enumerated.
       return secureJson({ error: "Complaint not found" }, 404);
     }
+
+    const rawComplaint = await findComplaintInDb(owner.id);
+    if (!rawComplaint) {
+      return secureJson({ error: "Complaint not found" }, 404);
+    }
+
+    const strictOwner = isOwnerStrict(
+      auth.user,
+      owner.submittedByUid,
+      owner.submittedByEmail,
+    );
+    const complaint = stripSubmitterPiiForNonOwner(rawComplaint, strictOwner);
 
     return secureJson(
       {
@@ -84,15 +94,13 @@ export async function DELETE(request: Request, context: RouteContext) {
       return secureJson({ error: "Complaint not found" }, 404);
     }
 
-    if (!isOwnerOrOfficer(auth.user, owner.submittedByUid, owner.submittedByEmail)) {
-      return secureJson(
-        { error: "Forbidden. You may only delete your own complaints." },
-        403,
-      );
+    if (!isOwnerStrict(auth.user, owner.submittedByUid, owner.submittedByEmail)) {
+      // Return 404 (never 403) to non-owners; only the submitting citizen may delete/withdraw.
+      return secureJson({ error: "Complaint not found" }, 404);
     }
 
     const result = await deleteComplaintFromDb(owner.id);
-    if (!result.deleted) {
+    if (!result.deleted && !result.withdrawn) {
       return secureJson({ error: "Complaint not found" }, 404);
     }
 
