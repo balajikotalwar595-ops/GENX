@@ -966,5 +966,10 @@
     "sendBtn": "Send",
     "thinking": "Analyzing case context and historical memory...",
     "errorFallback": "Could not reach the Officer AI Assistant. Please retry."
+  },
+  "officerError": {
+    "title": "Service temporarily unavailable",
+    "description": "The Officer Operations workspace could not load live records from the database right now. Please try again in a moment.",
+    "retryBtn": "Try Again"
   }
 }

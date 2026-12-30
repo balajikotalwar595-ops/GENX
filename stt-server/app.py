@@ -8,6 +8,7 @@ Run on localhost only:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import tempfile
@@ -131,6 +132,34 @@ def health() -> dict[str, object]:
     }
 
 
+def _run_transcription_sync(tmp_path: str, raw_lang: str) -> tuple[str, Optional[str], float]:
+    if _model is None:
+        raise RuntimeError("Whisper model is not loaded.")
+
+    audio = decode_audio_16k_mono(tmp_path, sampling_rate=16000)
+    duration_sec = float(audio.shape[0]) / 16000.0
+    if duration_sec > MAX_AUDIO_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail="Audio clip exceeds the maximum allowed length (60 seconds).",
+        )
+
+    initial_prompt = LANGUAGE_INITIAL_PROMPTS.get(raw_lang)
+    segments, info = _model.transcribe(
+        audio,
+        task="transcribe",
+        language=raw_lang or None,
+        initial_prompt=initial_prompt,
+        beam_size=1,
+        vad_filter=True,
+    )
+
+    text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+    detected_lang = raw_lang or getattr(info, "language", None)
+    duration = round(float(getattr(info, "duration", 0.0)), 2)
+    return text, detected_lang, duration
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcribe_audio(
     file: UploadFile = File(...),
@@ -185,25 +214,12 @@ async def transcribe_audio(
             tmp.write(data)
             tmp_path = tmp.name
 
-        audio = decode_audio_16k_mono(tmp_path, sampling_rate=16000)
-        duration_sec = float(audio.shape[0]) / 16000.0
-        if duration_sec > MAX_AUDIO_SECONDS:
-            raise HTTPException(
-                status_code=400,
-                detail="Audio clip exceeds the maximum allowed length (60 seconds).",
-            )
-
-        initial_prompt = LANGUAGE_INITIAL_PROMPTS.get(raw_lang)
-        segments, info = _model.transcribe(
-            audio,
-            task="transcribe",
-            language=raw_lang or None,
-            initial_prompt=initial_prompt,
-            beam_size=1,
-            vad_filter=True,
+        # Run CPU-bound decoding and Whisper inference off the event loop so /health stays responsive.
+        text, detected_lang, duration = await asyncio.to_thread(
+            _run_transcription_sync,
+            tmp_path,
+            raw_lang,
         )
-
-        text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
     except HTTPException:
         raise
     except Exception as exc:
@@ -234,8 +250,8 @@ async def transcribe_audio(
     return JSONResponse(
         content={
             "text": text,
-            "language": raw_lang or getattr(info, "language", None),
-            "duration": round(float(getattr(info, "duration", 0.0)), 2),
+            "language": detected_lang,
+            "duration": duration,
         }
     )
 

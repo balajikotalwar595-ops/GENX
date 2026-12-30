@@ -8,7 +8,7 @@ import {
 } from "@/backend/security/apiGuard";
 import {
   createComplaintWithIntelligenceInDb,
-  listComplaintsFromDb,
+  listComplaintsPageFromDb,
 } from "@/backend/services/complaintService";
 import { createComplaintSchema } from "@/backend/validators/complaint";
 
@@ -34,12 +34,17 @@ export async function GET(request: NextRequest) {
       emailParam = parsedEmail.data.toLowerCase();
     }
 
+    const rawCursor = request.nextUrl.searchParams.get("cursor");
+    const rawLimit = request.nextUrl.searchParams.get("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 50;
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(100, parsedLimit)) : 50;
+
     if (auth.user.role === "OFFICER") {
-      const complaints = await listComplaintsFromDb(
+      const page = await listComplaintsPageFromDb(
         emailParam ? { email: emailParam } : undefined,
-        { maskSensitiveForNonOwner: true },
+        { maskSensitiveForNonOwner: true, cursor: rawCursor, limit },
       );
-      const sanitized = complaints.map((item) => {
+      const sanitized = page.complaints.map((item) => {
         const ownsByEmail =
           Boolean(auth.user.emailVerified && auth.user.email && item.submittedByEmail) &&
           item.submittedByEmail!.toLowerCase() === auth.user.email!.toLowerCase();
@@ -47,7 +52,7 @@ export async function GET(request: NextRequest) {
           ? item
           : { ...item, submittedByName: undefined, submittedByEmail: undefined };
       });
-      return secureJson({ complaints: sanitized }, 200);
+      return secureJson({ complaints: sanitized, nextCursor: page.nextCursor }, 200);
     }
 
     // Citizens may only read their own complaints; block querying someone else's email.
@@ -61,11 +66,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const complaints = await listComplaintsFromDb({
-      uid: auth.user.uid,
-      email: auth.user.emailVerified ? (auth.user.email ?? undefined) : undefined,
-    });
-    return secureJson({ complaints }, 200);
+    const page = await listComplaintsPageFromDb(
+      {
+        uid: auth.user.uid,
+        email: auth.user.emailVerified ? (auth.user.email ?? undefined) : undefined,
+      },
+      { cursor: rawCursor, limit },
+    );
+    return secureJson({ complaints: page.complaints, nextCursor: page.nextCursor }, 200);
   } catch (error) {
     console.error("GET /api/complaints failed:", error);
     return secureJson(

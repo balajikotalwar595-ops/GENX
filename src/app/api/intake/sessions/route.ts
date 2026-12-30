@@ -6,6 +6,13 @@ import {
   safeParseJson,
   secureJson,
 } from "@/backend/security/apiGuard";
+import { validateImageDataUrlMagicBytes } from "@/backend/security/fileMagic";
+import {
+  intakeCategorySchema,
+  intakeFieldKeySchema,
+  intakePrioritySchema,
+  intakeStepSchema,
+} from "@/backend/validators/intake";
 import {
   getAiChatSessionOwner,
   listAiChatSessionsFromDb,
@@ -16,6 +23,95 @@ import {
 export const dynamic = "force-dynamic";
 
 const emailQuerySchema = z.string().trim().email().max(254);
+
+const storedDraftSchema = z
+  .object({
+    title: z.string().max(160).optional().default(""),
+    category: z.union([intakeCategorySchema, z.literal("")]).optional().default(""),
+    categoryId: z.string().max(16).optional().default(""),
+    priority: intakePrioritySchema.optional().default("Medium"),
+    description: z.string().max(5000).optional().default(""),
+    ward: z.string().max(120).optional().default(""),
+    taluka: z.string().max(80).optional().default(""),
+    location: z.string().max(240).optional().default(""),
+    landmark: z.string().max(200).optional().default(""),
+    duration: z.string().max(200).optional().default(""),
+    impact: z.string().max(400).optional().default(""),
+  })
+  .strict();
+
+const storedManualFieldsSchema = z
+  .partialRecord(intakeFieldKeySchema, z.boolean())
+  .refine((obj) => Object.keys(obj).length <= 12, "Too many manual field flags.");
+
+const storedPolicySchema = z
+  .object({
+    emergency: z.boolean(),
+    emergencyCategories: z
+      .array(z.enum(["fire", "electric_shock", "injury", "violence"]))
+      .max(4),
+    emergencyMessage: z.string().max(600).nullable(),
+    needsHumanReview: z.boolean(),
+    reviewReasons: z.array(z.string().max(64)).max(16),
+    minimumPriority: intakePrioritySchema.nullable(),
+    canRejectOrClose: z.literal(false),
+  })
+  .strict();
+
+const storedAttachmentSchema = z
+  .object({
+    id: z.string().max(120),
+    name: z.string().max(255),
+    mimeType: z.string().max(80),
+    previewDataUrl: z
+      .string()
+      .max(550_000)
+      .refine(
+        (v) =>
+          v === "" ||
+          (v.startsWith("data:image/") && validateImageDataUrlMagicBytes(v)),
+        "Invalid attachment image signature.",
+      ),
+    aiVerdict: z.string().max(64).optional(),
+  })
+  .strict();
+
+const storedSnapshotSchema = z
+  .object({
+    draft: storedDraftSchema,
+    manualFields: storedManualFieldsSchema,
+    pendingSuggestions: z
+      .partialRecord(intakeFieldKeySchema, z.string().max(2000))
+      .optional()
+      .default({}),
+    activeStep: intakeStepSchema,
+    skippedSteps: z.array(z.enum(["duration", "impact"])).max(2),
+    questionCount: z.number().int().min(0).max(20),
+    draftReady: z.boolean(),
+    policy: storedPolicySchema.nullable(),
+    confidence: z.number().min(0).max(1).nullable(),
+  })
+  .strict();
+
+const storedMessageSchema = z
+  .object({
+    id: z.string().min(1).max(120),
+    role: z.enum(["user", "assistant"]),
+    content: z.string().max(4000),
+    attachments: z.array(storedAttachmentSchema).max(4).optional(),
+    quickReplies: z.array(z.string().max(120)).max(6).optional(),
+    step: intakeStepSchema.optional(),
+    createdAt: z.string().max(64),
+    hiddenFromUi: z.boolean().optional(),
+    selectedOption: z.string().max(200).optional(),
+    optionsLocked: z.boolean().optional(),
+    feedback: z.enum(["like", "dislike"]).nullable().optional(),
+    snapshotBefore: storedSnapshotSchema.optional(),
+    locationToolState: z
+      .enum(["requesting", "granted", "denied", "unavailable"])
+      .optional(),
+  })
+  .strict();
 
 const upsertSessionSchema = z
   .object({
@@ -28,14 +124,14 @@ const upsertSessionSchema = z
     title: z.string().trim().min(1).max(160),
     userUid: z.string().trim().max(128).optional(),
     userEmail: z.string().trim().email().max(254).optional().or(z.literal("")),
-    messages: z.array(z.unknown()).max(100),
-    draft: z.record(z.string(), z.unknown()),
-    manualFields: z.record(z.string(), z.unknown()).default({}),
-    activeStep: z.enum(["issue", "duration", "location", "impact", "review"]),
+    messages: z.array(storedMessageSchema).max(100),
+    draft: storedDraftSchema,
+    manualFields: storedManualFieldsSchema.default({}),
+    activeStep: intakeStepSchema,
     skippedSteps: z.array(z.enum(["duration", "impact"])).max(2).default([]),
     questionCount: z.number().int().min(0).max(20),
     draftReady: z.boolean(),
-    policy: z.record(z.string(), z.unknown()).nullable().default(null),
+    policy: storedPolicySchema.nullable().default(null),
     confidence: z.number().min(0).max(1).nullable().default(null),
   })
   .strict();

@@ -5,6 +5,7 @@ import { Output, generateText } from "ai";
 import { z } from "zod";
 import { requireAuth } from "@/backend/auth/firebaseAuth";
 import { getPrisma } from "@/backend/database/prisma";
+import { validateImageDataUrlMagicBytes } from "@/backend/security/fileMagic";
 import {
   checkRateLimit,
   safeParseJson,
@@ -29,7 +30,10 @@ const analyzeRequestSchema = z.object({
   previewDataUrl: z
     .string()
     .regex(/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/, "Invalid image data URL.")
-    .max(1_600_000),
+    .max(1_600_000)
+    .refine(validateImageDataUrlMagicBytes, {
+      message: "Image content does not match declared JPEG, PNG, or WebP signature.",
+    }),
   extractedMetadata: z
     .object({
       cameraMake: z.string().max(120).optional(),

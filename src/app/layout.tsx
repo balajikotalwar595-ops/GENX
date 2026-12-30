@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Noto_Serif_Devanagari } from "next/font/google";
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import ThemeProvider from "@/components/theme/ThemeProvider";
 import LanguageProvider from "@/i18n/provider";
@@ -34,11 +35,13 @@ const notoSerifDevanagari = Noto_Serif_Devanagari({
 // Runs synchronously before first paint to prevent a wrong-theme or wrong-language flash.
 const INIT_SCRIPT = `(function(){try{var r=document.documentElement;var t=localStorage.getItem("nextciv-theme");var p=(t==="light"||t==="dark")?t:(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");r.classList.toggle("dark",p==="dark");r.setAttribute("data-theme",p);r.style.colorScheme=p;var l=localStorage.getItem("nextciv-locale");if(l==="hi"||l==="mr"){r.lang=l;r.setAttribute("data-locale",l);r.setAttribute("data-locale-pending","1");setTimeout(function(){r.removeAttribute("data-locale-pending")},1500);}else{r.lang="en";r.setAttribute("data-locale","en");}}catch(e){}})();`;
 
-export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
     <html lang="en" className={notoSerifDevanagari.variable} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: INIT_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen font-sans antialiased" suppressHydrationWarning>
         <ThemeProvider>
