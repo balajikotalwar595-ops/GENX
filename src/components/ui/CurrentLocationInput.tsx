@@ -1,15 +1,29 @@
 "use client";
 
-import { useState } from "react";
-import { AlertCircle, LoaderCircle, LocateFixed, MapPin, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, LoaderCircle, LocateFixed, MapPin, RefreshCw, X } from "lucide-react";
 import Button from "./Button";
 import { FormField, TextInput } from "./FormField";
 import { useI18n } from "@/i18n/provider";
+import {
+  detectCurrentLocationAdvanced,
+  queryGeolocationPermission,
+  type AutoLocationErrorReason,
+} from "@/lib/locationAuto";
 
 export interface GeoCoordinates {
   lat: number;
   lng: number;
   accuracyMeters?: number;
+}
+
+export interface ResolvedLocationPayload {
+  coordinates: GeoCoordinates;
+  address: string;
+  landmark: string | null;
+  nearestWard: string | null;
+  addressResolved: boolean;
+  isAuto: boolean;
 }
 
 interface CurrentLocationInputProps {
@@ -19,24 +33,15 @@ interface CurrentLocationInputProps {
   onChange: (value: string) => void;
   coordinates: GeoCoordinates | null;
   onCoordinatesChange: (coords: GeoCoordinates | null) => void;
+  onResolvedLocation?: (details: ResolvedLocationPayload) => void;
+  /** When true, automatically triggers smart GPS + reverse-geocoding once on mount if no coordinates exist yet. */
+  autoTrigger?: boolean;
   placeholder?: string;
   error?: string;
   required?: boolean;
   disabled?: boolean;
 }
 
-function isLocalOrSecureContext(): boolean {
-  if (typeof window === "undefined") return true;
-  if (window.isSecureContext) return true;
-  const host = window.location.hostname;
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
-}
-
-/**
- * Reusable address + explicit opt-in browser Geolocation component.
- * Never requests location automatically on mount and never tracks in the background.
- * Intended for both the Complaint form and the future Registration form.
- */
 export default function CurrentLocationInput({
   id,
   label,
@@ -44,6 +49,8 @@ export default function CurrentLocationInput({
   onChange,
   coordinates,
   onCoordinatesChange,
+  onResolvedLocation,
+  autoTrigger = false,
   placeholder,
   error,
   required,
@@ -51,58 +58,112 @@ export default function CurrentLocationInput({
 }: CurrentLocationInputProps) {
   const { t } = useI18n();
   const [locating, setLocating] = useState<boolean>(false);
+  const [autoModeActive, setAutoModeActive] = useState<boolean>(false);
   const [geoError, setGeoError] = useState<string | null>(null);
+  const [resolvedAddressNote, setResolvedAddressNote] = useState<boolean>(false);
+  const autoTriggeredRef = useRef<boolean>(false);
+  const clearedByUserRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
 
-  const handleUseCurrentLocation = (): void => {
-    setGeoError(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      setGeoError(t("location.errUnsupported"));
-      return;
-    }
+  const mapReasonToMessage = useCallback(
+    (reason: AutoLocationErrorReason): string => {
+      switch (reason) {
+        case "unsupported":
+          return t("location.errUnsupported");
+        case "insecure":
+          return t("location.errInsecureContext");
+        case "denied":
+          return t("location.errPermissionDenied");
+        case "unavailable":
+          return t("location.errPositionUnavailable");
+        case "timeout":
+          return t("location.errTimeout");
+        default:
+          return t("location.errGeneric");
+      }
+    },
+    [t],
+  );
 
-    if (!isLocalOrSecureContext()) {
-      setGeoError(t("location.errInsecureContext"));
-      return;
-    }
+  const runLocationDetection = useCallback(
+    async (isAuto: boolean): Promise<void> => {
+      if (disabled) return;
+      if (!isAuto) setGeoError(null);
+      setLocating(true);
+      setAutoModeActive(isAuto);
 
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setLocating(false);
-        setGeoError(null);
-        onCoordinatesChange({
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracyMeters: Number.isFinite(position.coords.accuracy)
-            ? Math.round(position.coords.accuracy)
-            : undefined,
-        });
-      },
-      (err) => {
-        setLocating(false);
-        switch (err.code) {
-          case err.PERMISSION_DENIED:
-            setGeoError(t("location.errPermissionDenied"));
-            break;
-          case err.POSITION_UNAVAILABLE:
-            setGeoError(t("location.errPositionUnavailable"));
-            break;
-          case err.TIMEOUT:
-            setGeoError(t("location.errTimeout"));
-            break;
-          default:
-            setGeoError(t("location.errGeneric"));
-            break;
+      const result = await detectCurrentLocationAdvanced();
+      if (!mountedRef.current) return;
+
+      setLocating(false);
+      setAutoModeActive(false);
+
+      if (!result.ok) {
+        // Stay completely silent on background auto-trigger failures so we never nag the user.
+        if (!isAuto) {
+          setGeoError(mapReasonToMessage(result.reason));
         }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      },
-    );
+        return;
+      }
+
+      setGeoError(null);
+      setResolvedAddressNote(result.addressResolved);
+      onCoordinatesChange(result.coordinates);
+
+      if (onResolvedLocation) {
+        onResolvedLocation({
+          coordinates: result.coordinates,
+          address: result.address,
+          landmark: result.landmark,
+          nearestWard: result.nearestWard,
+          addressResolved: result.addressResolved,
+          isAuto,
+        });
+      } else if (!value.trim() || !isAuto) {
+        onChange(result.address);
+      }
+    },
+    [disabled, mapReasonToMessage, onChange, onCoordinatesChange, onResolvedLocation, value],
+  );
+
+  // Smart one-time auto-trigger when manual form opens (if not already pinned & not denied).
+  useEffect(() => {
+    if (!autoTrigger || disabled || autoTriggeredRef.current || clearedByUserRef.current) return;
+    if (coordinates) {
+      autoTriggeredRef.current = true;
+      return;
+    }
+    autoTriggeredRef.current = true;
+
+    void (async () => {
+      const perm = await queryGeolocationPermission();
+      if (!mountedRef.current || perm === "denied" || clearedByUserRef.current) return;
+      await runLocationDetection(true);
+    })();
+  }, [autoTrigger, coordinates, disabled, runLocationDetection]);
+
+  const handleClearCoords = (): void => {
+    clearedByUserRef.current = true;
+    setResolvedAddressNote(false);
+    setGeoError(null);
+    onCoordinatesChange(null);
   };
+
+  const accuracyBadge =
+    coordinates?.accuracyMeters !== undefined
+      ? coordinates.accuracyMeters <= 35
+        ? "High GPS precision"
+        : coordinates.accuracyMeters <= 150
+          ? "Good GPS accuracy"
+          : "Approximate area"
+      : null;
 
   return (
     <div className="space-y-3">
@@ -117,24 +178,35 @@ export default function CurrentLocationInput({
         />
       </FormField>
 
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <p className="max-w-xl text-xs leading-relaxed text-fg-muted">
-          {t("location.explanation")}
+          {locating && autoModeActive
+            ? "Auto-detecting your live GPS coordinates & street address..."
+            : t("location.explanation")}
         </p>
         <Button
           type="button"
           variant="secondary"
           size="sm"
           disabled={disabled || locating}
-          onClick={handleUseCurrentLocation}
+          onClick={() => {
+            clearedByUserRef.current = false;
+            void runLocationDetection(false);
+          }}
           className="w-full sm:w-auto"
         >
           {locating ? (
             <LoaderCircle className="h-4 w-4 animate-spin text-info-text" aria-hidden="true" />
+          ) : coordinates ? (
+            <RefreshCw className="h-3.5 w-3.5 text-info-text" aria-hidden="true" />
           ) : (
             <LocateFixed className="h-4 w-4 text-info-text" aria-hidden="true" />
           )}
-          {locating ? t("location.locatingBtn") : t("location.useCurrentBtn")}
+          {locating
+            ? t("location.locatingBtn")
+            : coordinates
+              ? "Refresh GPS"
+              : t("location.useCurrentBtn")}
         </Button>
       </div>
 
@@ -151,13 +223,22 @@ export default function CurrentLocationInput({
       {coordinates && (
         <div className="rounded-xl border border-info-ring bg-info-soft p-3.5 text-xs">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-semibold text-info-text">
-              <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {t("location.capturedTitle")}
+            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-info-text">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {resolvedAddressNote
+                  ? "Live GPS & Street Address Auto-Detected"
+                  : t("location.capturedTitle")}
+              </span>
+              {accuracyBadge && (
+                <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-medium text-fg-secondary ring-1 ring-border-subtle">
+                  {accuracyBadge}
+                </span>
+              )}
             </div>
             <button
               type="button"
-              onClick={() => onCoordinatesChange(null)}
+              onClick={handleClearCoords}
               disabled={disabled}
               className="inline-flex items-center gap-1 font-medium text-fg-secondary hover:text-fg disabled:opacity-50"
             >
@@ -166,7 +247,8 @@ export default function CurrentLocationInput({
             </button>
           </div>
           <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 font-mono text-fg">
-            <div>
+            <div className="inline-flex items-center gap-1">
+              <MapPin className="h-3 w-3 text-info-text" aria-hidden="true" />
               <dt className="inline font-sans text-fg-muted">{t("location.latLabel")}: </dt>
               <dd className="inline font-semibold">{coordinates.lat.toFixed(5)}</dd>
             </div>
@@ -180,9 +262,6 @@ export default function CurrentLocationInput({
               </div>
             )}
           </dl>
-          <p className="mt-2 text-[11px] leading-relaxed text-fg-secondary">
-            {t("location.noReverseGeocodeNote")}
-          </p>
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { MAX_AI_QUESTIONS } from "@/backend/config/temporaryIntakePolicy";
-import { COMPLAINT_CATEGORIES, WARD_OPTIONS } from "@/data/dashboard";
+import { COMPLAINT_CATEGORIES } from "@/data/dashboard";
 import type { Locale } from "@/i18n/config";
 import type { IntakeFieldKey } from "@/types/intake";
 
@@ -55,15 +55,14 @@ export function buildIntakeSystemPrompt(input: {
     `- Ask ONLY for missing essential details among: issue, location, and (ONLY when genuinely helpful) duration or impact.`,
     `- Do NOT ask about duration or impact when irrelevant (e.g., immediate hazard, live wire, emergency, one-time damage, or already obvious). List any skipped optional steps in skippedSteps.`,
     `- If the issue and approximate area/location are clear, OR if remaining == 0, set readyForDraft = true, nextQuestion = null, quickReplies = [], and activeStep = "review".`,
-    `- OPTIONS (quickReplies): Return 2 to 4 short choices ONLY when a specific complaint detail is missing AND choices genuinely help (for example: picking a ward from the official list below, choosing a duration range, or choosing a category). For greetings, normal conversation, acknowledgments, open-ended descriptions, or emergencies, return quickReplies = [] (empty array).`,
-    `- Whenever offering ward choices in quickReplies, use ONLY exact names from the allowed ward list below — NEVER invent a ward name.`,
+    `- OPTIONS (quickReplies): Return 2 to 4 short choices ONLY when a specific complaint detail is missing AND choices genuinely help (for example: choosing a duration range or choosing a category). NEVER offer Ward names or ask the citizen to pick a Ward from a list. When asking for location and locationAlreadyShared=${Boolean(input.locationAlreadyShared)} is false, return quickReplies = ["Use Current Location"] so the citizen can share GPS or type their location. For greetings, normal conversation, acknowledgments, open-ended descriptions, or emergencies, return quickReplies = [] (empty array).`,
     `- Do not re-ask fields already filled by the citizen manually. Manually typed fields: ${manualList}.`,
     `- TOOL (request_location): When the issue location/area is still missing and locationAlreadyShared=${Boolean(input.locationAlreadyShared)} is false, set requestLocation = true and provide a short requestLocationReason so the browser asks permission. If locationAlreadyShared is true or location is already known, set requestLocation = false.`,
     `- Current non-PII draft already present (for context only): ${draftSummary}.`,
     ``,
     `ALLOWED VALUES:`,
     `- category: one of ${COMPLAINT_CATEGORIES.map((c) => `"${c}"`).join(", ")} (or null if unclear).`,
-    `- ward: exact match from ${WARD_OPTIONS.map((w) => `"${w}"`).join(", ")} ONLY if the citizen explicitly mentioned that ward or locality; otherwise null. NEVER guess or invent a ward.`,
+    `- ward: leave null unless the citizen explicitly typed a ward name (NEVER ask the citizen to select a ward).`,
     `- priority: "Low" | "Medium" | "High" | "Critical" (or null if unclear).`,
     `- Set confidence (0.0 to 1.0) honestly. If vague, mixed, or ambiguous, use < 0.65.`,
   ]
