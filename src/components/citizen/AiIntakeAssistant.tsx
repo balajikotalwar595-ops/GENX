@@ -697,7 +697,7 @@ export default function AiIntakeAssistant({
           </div>
 
           {/* Conversation thread */}
-          <div className="min-h-[260px] flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+          <div className="min-h-65 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
             {messages.length === 0 && !streaming && (
               <div className="space-y-4">
                 <div className="max-w-[90%] rounded-2xl rounded-tl-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-fg sm:max-w-[82%]">
@@ -1183,7 +1183,7 @@ export default function AiIntakeAssistant({
                     {isEditing ? (
                       renderInlineEditor(key)
                     ) : (
-                      <dd className="mt-1 break-words text-sm text-fg">
+                      <dd className="mt-1 wrap-break-word text-sm text-fg">
                         {value.trim() ? (
                           value
                         ) : (
