@@ -1,11 +1,13 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import { isOwnerStrict, requireAuth } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   safeParseJson,
   secureJson,
 } from "@/backend/security/apiGuard";
 import {
+  getAiChatSessionOwner,
   listAiChatSessionsFromDb,
   upsertAiChatSessionInDb,
   type UpsertAiChatSessionInput,
@@ -42,18 +44,31 @@ export async function GET(request: NextRequest) {
   const limited = checkRateLimit(request, "intake-sessions-list", 120, 60_000);
   if (limited) return limited;
 
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const rawEmail = request.nextUrl.searchParams.get("email");
-    let email: string | undefined;
     if (rawEmail !== null && rawEmail.trim() !== "") {
       const parsedEmail = emailQuerySchema.safeParse(rawEmail);
       if (!parsedEmail.success) {
         return secureJson({ error: "Invalid email parameter." }, 400);
       }
-      email = parsedEmail.data;
+      if (
+        !auth.user.email ||
+        parsedEmail.data.toLowerCase() !== auth.user.email.toLowerCase()
+      ) {
+        return secureJson(
+          { error: "Forbidden. You may only list your own chat sessions." },
+          403,
+        );
+      }
     }
 
-    const sessions = await listAiChatSessionsFromDb(email);
+    const sessions = await listAiChatSessionsFromDb({
+      uid: auth.user.uid,
+      email: auth.user.emailVerified ? auth.user.email : null,
+    });
     return secureJson({ sessions }, 200);
   } catch (error) {
     console.error("GET /api/intake/sessions failed:", error);
@@ -67,6 +82,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const limited = checkRateLimit(request, "intake-sessions-save", 60, 60_000);
   if (limited) return limited;
+
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
 
   const parsedBody = await safeParseJson(request, 256 * 1024);
   if (!parsedBody.ok) return parsedBody.response;
@@ -83,9 +101,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const session = await upsertAiChatSessionInDb(
-      parsed.data as unknown as UpsertAiChatSessionInput,
-    );
+    // Prevent hijacking another user's existing chat session by ID.
+    const existingOwner = await getAiChatSessionOwner(parsed.data.id);
+    if (
+      existingOwner &&
+      !isOwnerStrict(auth.user, existingOwner.userUid, existingOwner.userEmail)
+    ) {
+      return secureJson(
+        { error: "Forbidden. You do not own this chat session." },
+        403,
+      );
+    }
+
+    // Ownership is bound strictly from the verified server session, ignoring client userUid/userEmail.
+    const session = await upsertAiChatSessionInDb({
+      ...(parsed.data as unknown as UpsertAiChatSessionInput),
+      userUid: auth.user.uid,
+      userEmail: auth.user.email ?? undefined,
+    });
     return secureJson({ session }, 200);
   } catch (error) {
     console.error("POST /api/intake/sessions failed:", error);

@@ -52,6 +52,7 @@ export const officerNavItems: NavItem[] = [
   { key: "sla", label: "SLA & Escalations", href: "/officer/sla" },
   { key: "verification", label: "Resolution Verification", href: "/officer/verification" },
   { key: "audit", label: "Audit Timeline", href: "/officer/audit" },
+  { key: "policies", label: "Policy Versions", href: "/officer/policies" },
   { key: "notifications", label: "Notifications", href: "/officer/notifications" },
   { key: "settings", label: "Settings", href: "/officer/settings" },
 ];

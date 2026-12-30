@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import { requireAuth } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   safeParseJson,
@@ -19,18 +20,42 @@ export async function GET(request: NextRequest) {
   const limited = checkRateLimit(request, "complaints-list", 120, 60_000);
   if (limited) return limited;
 
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const rawEmail = request.nextUrl.searchParams.get("email");
-    let email: string | undefined;
+    let emailParam: string | undefined;
     if (rawEmail !== null) {
       const parsedEmail = emailQuerySchema.safeParse(rawEmail);
       if (!parsedEmail.success) {
         return secureJson({ error: "Invalid email query parameter." }, 400);
       }
-      email = parsedEmail.data;
+      emailParam = parsedEmail.data.toLowerCase();
     }
 
-    const complaints = await listComplaintsFromDb(email);
+    if (auth.user.role === "OFFICER") {
+      const complaints = await listComplaintsFromDb(
+        emailParam ? { email: emailParam } : undefined,
+      );
+      return secureJson({ complaints }, 200);
+    }
+
+    // Citizens may only read their own complaints; block querying someone else's email.
+    if (
+      emailParam &&
+      (!auth.user.email || emailParam !== auth.user.email.toLowerCase())
+    ) {
+      return secureJson(
+        { error: "Forbidden. You may only view your own complaints." },
+        403,
+      );
+    }
+
+    const complaints = await listComplaintsFromDb({
+      uid: auth.user.uid,
+      email: auth.user.emailVerified ? (auth.user.email ?? undefined) : undefined,
+    });
     return secureJson({ complaints }, 200);
   } catch (error) {
     console.error("GET /api/complaints failed:", error);
@@ -44,6 +69,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const limited = checkRateLimit(request, "complaints-create", 20, 60_000);
   if (limited) return limited;
+
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
 
   const parsedBody = await safeParseJson(request, 2 * 1024 * 1024);
   if (!parsedBody.ok) return parsedBody.response;
@@ -61,16 +89,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!parsed.data.submittedByUid?.trim() || !parsed.data.submittedByEmail?.trim()) {
-      return secureJson(
-        { error: "Login required. Please sign in to submit a complaint." },
-        401,
-      );
-    }
+    // Bind ownership strictly from the cryptographically verified server session.
+    const verifiedPayload = {
+      ...parsed.data,
+      submittedByUid: auth.user.uid,
+      submittedByEmail: auth.user.email ?? undefined,
+      submittedByName: auth.user.name ?? parsed.data.submittedByName,
+    };
 
-    const result = await createComplaintWithIntelligenceInDb(parsed.data);
+    const result = await createComplaintWithIntelligenceInDb(verifiedPayload);
     // Citizen responses must never expose other people's complaint IDs, titles, or relatedIds.
-    // Full similarCases, duplicateSuggestions, and relatedIds are available on GET /api/officer/grievances/[id].
     return secureJson(
       {
         complaint: {

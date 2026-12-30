@@ -33,6 +33,7 @@ function resolveOfficerActiveKey(pathname: string): string {
   if (pathname.startsWith("/officer/sla")) return "sla";
   if (pathname.startsWith("/officer/verification")) return "verification";
   if (pathname.startsWith("/officer/audit")) return "audit";
+  if (pathname.startsWith("/officer/policies")) return "policies";
   if (pathname.startsWith("/officer/notifications")) return "notifications";
   if (pathname.startsWith("/officer/settings")) return "settings";
   if (pathname.startsWith("/officer/history")) return "overview";

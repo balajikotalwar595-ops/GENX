@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOwnerStrict, requireAuth } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   safeParseJson,
@@ -8,6 +9,7 @@ import {
 } from "@/backend/security/apiGuard";
 import {
   deleteAiChatSessionFromDb,
+  getAiChatSessionOwner,
   renameAiChatSessionInDb,
 } from "@/backend/services/intakeSessionService";
 
@@ -30,6 +32,9 @@ export async function PATCH(request: Request, context: RouteContext) {
   const limited = checkRateLimit(request, "intake-sessions-rename", 60, 60_000);
   if (limited) return limited;
 
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   const safeId = sanitizeRouteId(id);
   if (!safeId) {
@@ -45,6 +50,17 @@ export async function PATCH(request: Request, context: RouteContext) {
       return secureJson(
         { error: "Invalid chat title.", details: parsed.error.flatten().fieldErrors },
         400,
+      );
+    }
+
+    const owner = await getAiChatSessionOwner(safeId);
+    if (!owner) {
+      return secureJson({ error: "Chat session not found." }, 404);
+    }
+    if (!isOwnerStrict(auth.user, owner.userUid, owner.userEmail)) {
+      return secureJson(
+        { error: "Forbidden. You may only rename your own chat sessions." },
+        403,
       );
     }
 
@@ -64,11 +80,25 @@ export async function DELETE(request: Request, context: RouteContext) {
   const limited = checkRateLimit(request, "intake-sessions-delete", 40, 60_000);
   if (limited) return limited;
 
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { id } = await context.params;
     const safeId = sanitizeRouteId(id);
     if (!safeId) {
       return secureJson({ error: "Invalid chat session ID." }, 400);
+    }
+
+    const owner = await getAiChatSessionOwner(safeId);
+    if (!owner) {
+      return secureJson({ error: "Chat session not found." }, 404);
+    }
+    if (!isOwnerStrict(auth.user, owner.userUid, owner.userEmail)) {
+      return secureJson(
+        { error: "Forbidden. You may only delete your own chat sessions." },
+        403,
+      );
     }
 
     const deleted = await deleteAiChatSessionFromDb(safeId);

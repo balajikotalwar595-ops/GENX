@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import { requireOfficer } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   safeParseJson,
@@ -47,6 +48,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const limited = checkRateLimit(request, "officer-get", 120, 60_000);
   if (limited) return limited;
 
+  const auth = await requireOfficer(request);
+  if (!auth.ok) return auth.response;
+
   const { id } = await context.params;
   const safeId = sanitizeRouteId(id);
   if (!safeId) {
@@ -71,6 +75,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
 export async function PATCH(request: NextRequest, context: RouteContext) {
   const limited = checkRateLimit(request, "officer-patch", 40, 60_000);
   if (limited) return limited;
+
+  const auth = await requireOfficer(request);
+  if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
   const safeId = sanitizeRouteId(id);

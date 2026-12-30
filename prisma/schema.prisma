@@ -43,6 +43,8 @@ model Complaint {
   duplicateSources DuplicateSuggestion[]     @relation("DuplicateSource")
   duplicateTargets DuplicateSuggestion[]     @relation("DuplicateCandidate")
   aiAuditLogs      AiAuditLog[]
+  incidentLinks    IncidentComplaint[]
+  mockWebhooks     MockWebhookDelivery[]
 
   @@index([status])
   @@index([category])
@@ -256,6 +258,10 @@ model ComplaintPolicyState {
   originalSubmittedAt       DateTime
   requiresHumanIntervention Boolean       @default(false)
   reviewReason              String?
+  demoTimeOffsetHours       Int           @default(0)
+  slaReminderSentAt         DateTime?
+  escalationTimerStartedAt  DateTime?
+  lastEscalationTriggerKey  String?
   lastEvaluatedAt           DateTime      @default(now())
   updatedAt                 DateTime      @updatedAt
   complaint                 Complaint     @relation(fields: [complaintId], references: [id], onDelete: Cascade)
@@ -365,14 +371,70 @@ model DuplicateSuggestion {
   status               String    @default("SUGGESTED")
   model                String
   reason               String
+  incidentId           String?
+  decisionNote         String?
+  decidedAt            DateTime?
   createdAt            DateTime  @default(now())
   complaint            Complaint @relation("DuplicateSource", fields: [complaintId], references: [id], onDelete: Cascade)
   candidateComplaint   Complaint @relation("DuplicateCandidate", fields: [candidateComplaintId], references: [id], onDelete: Cascade)
+  incident             Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
 
   @@unique([complaintId, candidateComplaintId])
   @@index([complaintId])
   @@index([candidateComplaintId])
   @@index([status])
+  @@index([incidentId])
+}
+
+model Incident {
+  id                   String                @id
+  title                String
+  categoryId           String?
+  category             String
+  taluka               String?
+  ward                 String?
+  areaKey              String
+  departmentId         String?
+  departmentName       String?
+  status               String                @default("OPEN")
+  sensitive            Boolean               @default(false)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  complaints           IncidentComplaint[]
+  duplicateSuggestions DuplicateSuggestion[]
+
+  @@index([status])
+  @@index([categoryId, areaKey])
+}
+
+model IncidentComplaint {
+  incidentId         String
+  complaintId        String
+  linkedBy           String    @default("OFFICER")
+  sourceSuggestionId String?
+  linkedAt           DateTime  @default(now())
+  incident           Incident  @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  complaint          Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@id([incidentId, complaintId])
+  @@index([complaintId])
+}
+
+model MockWebhookDelivery {
+  id             String    @id @default(cuid())
+  complaintId    String
+  departmentId   String
+  departmentName String
+  mockWebhookId  String
+  eventType      String
+  payloadJson    Json
+  status         String    @default("MOCK_SENT")
+  traceId        String
+  createdAt      DateTime  @default(now())
+  complaint      Complaint @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+
+  @@index([complaintId, createdAt])
+  @@index([traceId])
 }
 
 model AiAuditLog {

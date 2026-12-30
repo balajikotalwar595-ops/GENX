@@ -59,9 +59,11 @@ export function getTicketCode(complaint: {
 export interface CreateComplaintInput {
   title: string;
   category: ComplaintCategory;
+  categoryId?: string;
   priority: ComplaintPriority;
   description: string;
   ward: string;
+  taluka?: string;
   location: string;
   landmark?: string;
   coordinates: { lat: number; lng: number };

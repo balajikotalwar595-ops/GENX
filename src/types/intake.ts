@@ -7,9 +7,11 @@ export type IntakeStep = "issue" | "duration" | "location" | "impact" | "review"
 export type IntakeFieldKey =
   | "title"
   | "category"
+  | "categoryId"
   | "priority"
   | "description"
   | "ward"
+  | "taluka"
   | "location"
   | "landmark"
   | "duration"
@@ -18,9 +20,11 @@ export type IntakeFieldKey =
 export interface IntakeDraft {
   title: string;
   category: ComplaintCategory | "";
+  categoryId: string;
   priority: ComplaintPriority;
   description: string;
   ward: string;
+  taluka: string;
   location: string;
   landmark: string;
   duration: string;

@@ -77,14 +77,29 @@ function mapRowToSession(row: {
   };
 }
 
-export async function listAiChatSessionsFromDb(
-  email?: string,
-): Promise<StoredAiChatSession[]> {
+export async function getAiChatSessionOwner(id: string): Promise<{
+  id: string;
+  userUid: string | null;
+  userEmail: string | null;
+} | null> {
   const prisma = getPrisma();
+  return prisma.aiChatSession.findUnique({
+    where: { id },
+    select: { id: true, userUid: true, userEmail: true },
+  });
+}
+
+export async function listAiChatSessionsFromDb(filter: {
+  uid: string;
+  email?: string | null;
+}): Promise<StoredAiChatSession[]> {
+  const prisma = getPrisma();
+  const clauses: Array<Record<string, unknown>> = [{ userUid: filter.uid }];
+  if (filter.email?.trim()) {
+    clauses.push({ userEmail: { equals: filter.email.trim(), mode: "insensitive" } });
+  }
   const rows = await prisma.aiChatSession.findMany({
-    where: email
-      ? { userEmail: { equals: email.trim(), mode: "insensitive" } }
-      : undefined,
+    where: { OR: clauses },
     orderBy: { updatedAt: "desc" },
     take: 50,
   });

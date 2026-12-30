@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requireOfficer } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   safeParseJson,
@@ -39,6 +40,9 @@ function isUpstreamRateLimitError(err: unknown): boolean {
 export async function POST(request: Request) {
   const limited = checkRateLimit(request, "rag-similar", 30, 60_000);
   if (limited) return limited;
+
+  const auth = await requireOfficer(request);
+  if (!auth.ok) return auth.response;
 
   const parsedBody = await safeParseJson(request, 16 * 1024);
   if (!parsedBody.ok) return parsedBody.response;

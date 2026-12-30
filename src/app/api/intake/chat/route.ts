@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, generateText, streamText } from "ai";
+import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
 import {
   INTAKE_LIMITS,
@@ -15,6 +17,7 @@ import {
 } from "@/backend/services/intakePolicyGate";
 import { buildIntakeSystemPrompt, buildUntrustedMessages } from "@/backend/services/intakePrompt";
 import { buildRequestLocationToolEvent } from "@/backend/services/intakeTools";
+import { getActivePolicyOptions } from "@/backend/services/policyOptionsService";
 import {
   aiIntakeLlmOutputSchema,
   aiIntakeLlmRawOutputSchema,
@@ -98,13 +101,21 @@ function filterAllowedQuickReplies(replies: string[]): string[] {
     .slice(0, INTAKE_LIMITS.maxQuickReplies);
 }
 
+function isTalukaMentionedByCitizen(taluka: string, rawUserTexts: readonly string[]): boolean {
+  const escaped = taluka.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`\\b${escaped}\\b`, "i");
+  return rawUserTexts.some((txt) => re.test(txt));
+}
+
 function cleanExtractedDraft(
   raw: {
     title: string | null;
     category: string | null;
+    categoryId: string | null;
     priority: "Low" | "Medium" | "High" | "Critical" | null;
     description: string | null;
     ward: string | null;
+    taluka: string | null;
     location: string | null;
     landmark: string | null;
     duration: string | null;
@@ -112,10 +123,19 @@ function cleanExtractedDraft(
   },
   minimumPriority: "Low" | "Medium" | "High" | "Critical" | null,
   rawUserTexts: readonly string[],
+  activeCategoryIds: Set<string>,
+  knownTalukas: Set<string>,
 ): PartialIntakeDraft {
   const draft: PartialIntakeDraft = {};
   if (raw.title?.trim()) draft.title = raw.title.trim().slice(0, 160);
   if (raw.category) draft.category = raw.category;
+  // Server-side validation: allow suggested categoryId ONLY if present in active policy list.
+  if (raw.categoryId?.trim()) {
+    const normalizedId = raw.categoryId.trim().toUpperCase();
+    if (activeCategoryIds.has(normalizedId)) {
+      draft.categoryId = normalizedId;
+    }
+  }
   if (raw.priority) {
     draft.priority = applyPriorityFloor(raw.priority, minimumPriority);
   } else if (minimumPriority) {
@@ -129,6 +149,16 @@ function cleanExtractedDraft(
     isWardMentionedByCitizen(raw.ward, rawUserTexts)
   ) {
     draft.ward = raw.ward;
+  }
+  // Anti-hallucination guard: only fill taluka if it is in knownTalukas AND explicitly mentioned by citizen.
+  if (raw.taluka?.trim()) {
+    const target = raw.taluka.trim().toLowerCase();
+    for (const known of knownTalukas) {
+      if (known.toLowerCase() === target && isTalukaMentionedByCitizen(known, rawUserTexts)) {
+        draft.taluka = known;
+        break;
+      }
+    }
   }
   if (raw.location?.trim()) draft.location = raw.location.trim().slice(0, 240);
   if (raw.landmark?.trim()) draft.landmark = raw.landmark.trim().slice(0, 200);
@@ -277,6 +307,22 @@ export async function POST(request: Request): Promise<Response> {
       )
     : undefined;
 
+  let policyCategories: Array<{ categoryId: string; category: string; subcategory: string }> = [];
+  let knownTalukas: string[] = [];
+  try {
+    const opts = await getActivePolicyOptions();
+    policyCategories = opts.categories.map((c) => ({
+      categoryId: c.categoryId,
+      category: c.category,
+      subcategory: c.subcategory,
+    }));
+    knownTalukas = opts.talukas;
+  } catch (optErr) {
+    console.warn("[intake/chat] Failed to load active policy options:", describeSafeError(optErr));
+  }
+  const activeCategoryIds = new Set(policyCategories.map((c) => c.categoryId));
+  const knownTalukaSet = new Set(knownTalukas);
+
   const google = createGoogleGenerativeAI({ apiKey });
   const systemPrompt = buildIntakeSystemPrompt({
     locale,
@@ -287,6 +333,8 @@ export async function POST(request: Request): Promise<Response> {
     emergencyDetected: preCheckPolicy.emergency,
     locationAlreadyShared: Boolean(locationAlreadyShared || currentDraft?.location?.trim()),
     attachedFileCount: attachedFileCount ?? 0,
+    policyCategories,
+    knownTalukas,
   });
   const llmMessages = buildUntrustedMessages(redactedMessages);
 
@@ -299,6 +347,7 @@ export async function POST(request: Request): Promise<Response> {
         }
 
         let rawOutput: AiIntakeLlmRawOutput;
+        const turnStartMs = Date.now();
         try {
           const result = streamText({
             model: google(modelName),
@@ -424,12 +473,38 @@ export async function POST(request: Request): Promise<Response> {
             output.extractedDraft,
             policy.minimumPriority,
             rawUserTexts,
+            activeCategoryIds,
+            knownTalukaSet,
           ),
           confidence: output.confidence,
           reasoningSummary: output.reasoningSummary.trim(),
           requestLocation: shouldRequestLocation,
           requestLocationReason: shouldRequestLocation ? output.requestLocationReason : null,
         };
+
+        void emitLangfuseSpan({
+          traceId: crypto.randomUUID(),
+          name: "intake.chat",
+          type: "generation",
+          startTimeMs: turnStartMs,
+          endTimeMs: Date.now(),
+          model: modelName,
+          sensitive: policy.emergency || policy.needsHumanReview,
+          input: {
+            locale,
+            messageCount: messages.length,
+            questionCount,
+            attachedFileCount: attachedFileCount ?? 0,
+          },
+          output: {
+            activeStep: normalizedPayload.activeStep,
+            readyForDraft: normalizedPayload.readyForDraft,
+            confidence: normalizedPayload.confidence,
+            needsHumanReview: policy.needsHumanReview,
+            emergency: policy.emergency,
+          },
+          metadata: { locale, emergency: policy.emergency, confidence: normalizedPayload.confidence },
+        });
 
         controller.enqueue(
           encodeNdjson({

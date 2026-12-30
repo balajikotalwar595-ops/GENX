@@ -1,6 +1,8 @@
+import crypto from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { embed } from "ai";
 import { getPgPool } from "@/backend/database/prisma";
+import { emitLangfuseSpan } from "@/backend/observability/langfuse";
 import { redactPiiForLlm } from "@/backend/security/piiRedactor";
 import {
   buildGoogleEmbeddingOptions,
@@ -221,6 +223,7 @@ export async function findSimilarGrievances(
   }
 
   const modelId = getEmbeddingModelId();
+  const startTimeMs = Date.now();
   const google = createGoogleGenerativeAI({ apiKey });
   const { embedding } = await embed({
     model: google.embedding(modelId),
@@ -230,11 +233,33 @@ export async function findSimilarGrievances(
     },
   });
 
-  return findSimilarGrievancesByVector(embedding, {
+  const res = await findSimilarGrievancesByVector(embedding, {
     limit: input.limit,
     categoryId: input.categoryId,
     taluka: input.taluka,
     resolvedOnly: input.resolvedOnly,
     modelId,
   });
+
+  void emitLangfuseSpan({
+    traceId: crypto.randomUUID(),
+    name: "rag.similar_search",
+    type: "retriever",
+    startTimeMs,
+    endTimeMs: Date.now(),
+    model: modelId,
+    input: { query: sanitizedQuery, limit: input.limit ?? 5 },
+    output: {
+      count: res.count,
+      matches: res.matches.map((m) => ({
+        grievanceId: m.grievanceId,
+        categoryId: m.categoryId,
+        score: m.similarityScore,
+        masked: m.masked,
+      })),
+    },
+    metadata: { dimensions: res.dimensions, count: res.count },
+  });
+
+  return res;
 }

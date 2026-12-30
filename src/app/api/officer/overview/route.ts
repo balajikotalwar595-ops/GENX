@@ -1,3 +1,4 @@
+import { requireOfficer } from "@/backend/auth/firebaseAuth";
 import { checkRateLimit, secureJson } from "@/backend/security/apiGuard";
 import {
   buildOfficerAlerts,
@@ -11,6 +12,9 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const limited = checkRateLimit(request, "officer-overview", 120, 60_000);
   if (limited) return limited;
+
+  const auth = await requireOfficer(request);
+  if (!auth.ok) return auth.response;
 
   try {
     const { grievances, incidents, rawRows } = await getOfficerGrievancesFromDb();
