@@ -47,10 +47,38 @@ export default async function OfficerGrievanceDetailPage({
           escalationLevel: rawIntel.policyState.escalationLevel,
           evidenceMode: rawIntel.policyState.evidenceMode,
           missingOrInvalidFields: rawIntel.policyState.missingOrInvalidFields,
+          demoTimeOffsetHours: rawIntel.policyState.demoTimeOffsetHours,
+          slaReminderSentAt: rawIntel.policyState.slaReminderSentAt
+            ? rawIntel.policyState.slaReminderSentAt.toISOString()
+            : null,
+          requiresHumanIntervention: rawIntel.policyState.requiresHumanIntervention,
         }
       : null,
     similarCases: rawIntel?.similarCases ?? [],
     duplicateSuggestions: rawIntel?.duplicateSuggestions ?? [],
+    incidents: rawIntel?.incidents ?? [],
+    mockWebhooks: (rawIntel?.mockWebhooks ?? []).map((w) => ({
+      id: w.id,
+      departmentId: w.departmentId,
+      departmentName: w.departmentName,
+      mockWebhookId: w.mockWebhookId,
+      eventType: w.eventType,
+      status: w.status,
+      traceId: w.traceId,
+      createdAt: w.createdAt.toISOString(),
+    })),
+    auditLogs: (rawIntel?.aiAuditLogs ?? [])
+      .slice(-20)
+      .reverse()
+      .map((l) => ({
+        id: l.id,
+        actor: l.actor,
+        action: l.action,
+        model: l.model,
+        reasoning: l.reasoning,
+        traceId: l.traceId,
+        createdAt: l.createdAt.toISOString(),
+      })),
     lastAiSuggestion: rawIntel?.lastAiSuggestion ?? null,
   };
 

@@ -1106,6 +1106,17 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
           },
         },
       },
+      incidentLinks: {
+        orderBy: { linkedAt: "desc" },
+        include: {
+          incident: {
+            include: {
+              complaints: { select: { complaintId: true } },
+            },
+          },
+        },
+      },
+      mockWebhooks: { orderBy: { createdAt: "desc" }, take: 20 },
       aiAuditLogs: { orderBy: { createdAt: "asc" } },
     },
   });
@@ -1163,6 +1174,9 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
       timeWindowDays: d.timeWindowDays,
       daysApart: d.daysApart,
       status: d.status,
+      incidentId: d.incidentId,
+      decisionNote: d.decisionNote,
+      decidedAt: d.decidedAt ? d.decidedAt.toISOString() : null,
       masked: isProtected,
       reason: d.reason,
     };
@@ -1171,6 +1185,14 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
   const lastAiSuggestion: OfficerAiSuggestion | null = extractSavedOfficerSuggestion(
     complaint.aiAuditLogs,
   );
+
+  const incidents = complaint.incidentLinks.map((lnk) => ({
+    incidentId: lnk.incident.id,
+    title: lnk.incident.title,
+    status: lnk.incident.status,
+    sensitive: lnk.incident.sensitive,
+    linkedComplaintIds: lnk.incident.complaints.map((c) => c.complaintId),
+  }));
 
   return {
     complaintId: complaint.id,
@@ -1182,6 +1204,8 @@ export async function getComplaintIntelligenceForOfficer(idOrTicket: string) {
     policyDecisions: complaint.policyDecisions,
     similarCases,
     duplicateSuggestions,
+    incidents,
+    mockWebhooks: complaint.mockWebhooks,
     aiAuditLogs: complaint.aiAuditLogs,
     lastAiSuggestion,
   };
