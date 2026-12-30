@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, generateText } from "ai";
 import { z } from "zod";
+import { requireAuth } from "@/backend/auth/firebaseAuth";
 import {
   checkRateLimit,
   safeParseJson,
@@ -120,7 +121,19 @@ async function reverseGeocodeExifGps(lat: number, lng: number): Promise<string |
 }
 
 export async function POST(request: NextRequest) {
-  const limited = checkRateLimit(request, "evidence-analyze", 30, 60_000);
+  const ipLimited = checkRateLimit(request, "evidence-analyze-ip", 90, 60_000);
+  if (ipLimited) return ipLimited;
+
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const limited = checkRateLimit(
+    request,
+    "evidence-analyze",
+    30,
+    60_000,
+    `uid:${auth.user.uid}`,
+  );
   if (limited) return limited;
 
   const parsedBody = await safeParseJson(request, 2 * 1024 * 1024);

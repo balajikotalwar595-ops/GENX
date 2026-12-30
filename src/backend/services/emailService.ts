@@ -2,6 +2,7 @@ import { redactPiiForLlm } from "@/backend/security/piiRedactor";
 
 export interface RealEmailInput {
   to: string | null | undefined;
+  emailVerified?: boolean;
   subject: string;
   bodyText: string;
   complaintId: string;
@@ -60,6 +61,11 @@ function escapeHtml(raw: string): string {
 export async function sendRealCitizenEmail(input: RealEmailInput): Promise<RealEmailResult> {
   if (input.sensitive) {
     console.info(`[email] skipped (policy) | complaint=${input.complaintId}`);
+    return { sent: false, status: "SKIPPED_POLICY", provider: "resend" };
+  }
+
+  if (input.emailVerified === false) {
+    console.info(`[email] skipped (unverified email) | complaint=${input.complaintId}`);
     return { sent: false, status: "SKIPPED_POLICY", provider: "resend" };
   }
 

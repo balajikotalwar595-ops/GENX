@@ -1,5 +1,5 @@
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
-import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
+import { requireAuth } from "@/backend/auth/firebaseAuth";
 import { EDGE_TTS_VOICES, INTAKE_LIMITS } from "@/backend/config/temporaryIntakePolicy";
 import { checkRateLimit, getClientIp } from "@/backend/security/rateLimit";
 import { intakeTtsRequestSchema } from "@/backend/validators/intake";
@@ -48,8 +48,30 @@ async function synthesizeWithEdge(voice: string, safeText: string): Promise<Buff
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const clientIp = getClientIp(request);
-  const rate = checkRateLimit("intake-tts", clientIp, {
+  const ipRate = checkRateLimit("intake-tts-ip", getClientIp(request), {
+    maxRequests: 120,
+  });
+  if (!ipRate.allowed) {
+    return Response.json(
+      {
+        errorCode: "rate_limited",
+        fallbackToBrowser: true,
+        message: "Too many audio requests. Falling back to browser speech.",
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(ipRate.retryAfterSeconds),
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const rate = checkRateLimit("intake-tts", `uid:${auth.user.uid}`, {
     maxRequests: INTAKE_LIMITS.rateLimitTtsMaxRequests,
   });
 
@@ -71,9 +93,6 @@ export async function POST(request: Request): Promise<Response> {
       },
     );
   }
-
-  // TODO: Replace placeholder with verified Firebase Admin ID token / session check.
-  await resolveOptionalAuth(request);
 
   let rawBody: string;
   try {

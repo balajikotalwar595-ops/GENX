@@ -113,11 +113,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Ownership is bound strictly from the verified server session, ignoring client userUid/userEmail.
+    // Ownership is bound strictly from the verified server session; persist email ONLY when verified.
     const session = await upsertAiChatSessionInDb({
       ...(parsed.data as unknown as UpsertAiChatSessionInput),
       userUid: auth.user.uid,
-      userEmail: auth.user.email ?? undefined,
+      userEmail: auth.user.emailVerified && auth.user.email ? auth.user.email : undefined,
     });
     return secureJson({ session }, 200);
   } catch (error) {

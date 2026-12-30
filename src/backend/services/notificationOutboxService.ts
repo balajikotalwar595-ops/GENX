@@ -136,6 +136,7 @@ export async function emitCitizenAndOutboxNotifications(params: {
   complaintId: string;
   recipientUid?: string | null;
   recipientEmail?: string | null;
+  recipientEmailVerified?: boolean;
   type: CitizenNotificationType;
   title: string;
   message: string;
@@ -169,8 +170,13 @@ export async function emitCitizenAndOutboxNotifications(params: {
     sensitive,
   });
 
+  const verifiedEmail =
+    params.recipientEmailVerified === false
+      ? null
+      : params.recipientEmail?.trim().toLowerCase() || null;
+
   const outboxStatus: OutboxStatus = sensitive ? "SKIPPED_POLICY" : "SIMULATED_SENT";
-  const maskedEmail = maskEmailForOutbox(params.recipientEmail);
+  const maskedEmail = maskEmailForOutbox(verifiedEmail);
   const maskedPhone = maskPhonePlaceholder(params.complaintId);
 
   // Real transactional email via Resend on officer-triggered lifecycle events (no-op if keys unset).
@@ -185,7 +191,8 @@ export async function emitCitizenAndOutboxNotifications(params: {
       params.type === "ESCALATED")
   ) {
     const emailRes = await sendRealCitizenEmail({
-      to: params.recipientEmail,
+      to: verifiedEmail,
+      emailVerified: params.recipientEmailVerified,
       subject: rendered.emailSubject,
       bodyText: rendered.emailBody,
       complaintId: params.complaintId,
@@ -216,7 +223,7 @@ export async function emitCitizenAndOutboxNotifications(params: {
           data: {
             complaintId: params.complaintId,
             recipientUid: params.recipientUid?.trim() || null,
-            recipientEmail: params.recipientEmail?.trim().toLowerCase() || null,
+            recipientEmail: verifiedEmail,
             type: params.type,
             title: safeTitle,
             message: safeMessage,

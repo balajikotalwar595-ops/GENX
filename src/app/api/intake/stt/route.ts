@@ -1,4 +1,4 @@
-import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
+import { requireAuth } from "@/backend/auth/firebaseAuth";
 import {
   DEFAULT_WHISPER_BASE_URL,
   DEFAULT_WHISPER_MODEL,
@@ -21,8 +21,29 @@ function extractExtension(fileName: string): string {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const clientIp = getClientIp(request);
-  const rate = checkRateLimit("intake-stt", clientIp, {
+  const ipRate = checkRateLimit("intake-stt-ip", getClientIp(request), {
+    maxRequests: 90,
+  });
+  if (!ipRate.allowed) {
+    return Response.json(
+      {
+        errorCode: "rate_limited",
+        message: "Too many voice transcription requests. Please wait or type your message.",
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(ipRate.retryAfterSeconds),
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const rate = checkRateLimit("intake-stt", `uid:${auth.user.uid}`, {
     maxRequests: INTAKE_LIMITS.rateLimitSttMaxRequests,
   });
 
@@ -43,9 +64,6 @@ export async function POST(request: Request): Promise<Response> {
       },
     );
   }
-
-  // TODO: Replace placeholder with verified Firebase Admin ID token / session check.
-  await resolveOptionalAuth(request);
 
   let formData: FormData;
   try {
@@ -167,7 +185,7 @@ export async function POST(request: Request): Promise<Response> {
         text: transcript.slice(0, INTAKE_LIMITS.maxMessageChars),
         language: typeof payload.language === "string" ? payload.language : localeParsed.data,
         duration: typeof payload.duration === "number" ? payload.duration : null,
-        authTodo: true,
+        authTodo: false,
       },
       {
         status: 200,

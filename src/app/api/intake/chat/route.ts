@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { Output, generateText, streamText } from "ai";
 import { emitLangfuseSpan } from "@/backend/observability/langfuse";
-import { resolveOptionalAuth } from "@/backend/auth/verifyAuthPlaceholder";
+import { requireAuth } from "@/backend/auth/firebaseAuth";
 import {
   INTAKE_LIMITS,
   MAX_AI_QUESTIONS,
@@ -168,8 +168,32 @@ function cleanExtractedDraft(
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const clientIp = getClientIp(request);
-  const rate = checkRateLimit("intake-chat", clientIp);
+  const ipRate = checkRateLimit("intake-chat-ip", getClientIp(request), {
+    maxRequests: 120,
+  });
+  if (!ipRate.allowed) {
+    return Response.json(
+      {
+        type: "error",
+        errorCode: "rate_limited",
+        message: "Too many AI requests. Please wait a moment or continue in Fill Manually mode.",
+        fallbackToManual: true,
+        policy: emptyPolicy(),
+      } satisfies IntakeStreamEvent,
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(ipRate.retryAfterSeconds),
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const rate = checkRateLimit("intake-chat", `uid:${auth.user.uid}`);
 
   if (!rate.allowed) {
     const errorEvent: IntakeStreamEvent = {
@@ -190,9 +214,6 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
   }
-
-  // TODO: Replace placeholder with verified Firebase Admin ID token / session check.
-  await resolveOptionalAuth(request);
 
   let rawBodyText: string;
   try {
@@ -513,7 +534,7 @@ export async function POST(request: Request): Promise<Response> {
             type: "done",
             data: normalizedPayload,
             policy,
-            authTodo: true,
+            authTodo: false,
           }),
         );
       } catch (err) {

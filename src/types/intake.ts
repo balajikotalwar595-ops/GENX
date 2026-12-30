@@ -126,7 +126,7 @@ export type IntakeStreamEvent =
       quickReplies?: string[];
       activeStep?: IntakeStep;
     }
-  | { type: "done"; data: AiTurnPayload; policy: PolicyAssessment; authTodo: true }
+  | { type: "done"; data: AiTurnPayload; policy: PolicyAssessment; authTodo?: boolean }
   | {
       type: "error";
       errorCode: "ai_not_configured" | "ai_unavailable" | "rate_limited" | "invalid_request";
