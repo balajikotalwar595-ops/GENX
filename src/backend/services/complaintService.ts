@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
 import { getPrisma } from "@/backend/database/prisma";
+import {
+  evaluateActivePolicy,
+  runComplaintIntelligencePipeline,
+  type ComplaintIntelligenceOutput,
+} from "@/backend/services/complaintIntelligenceService";
 import type { CreateComplaintPayload } from "@/backend/validators/complaint";
 import type {
   ComplaintCategory,
@@ -167,12 +172,37 @@ export async function findComplaintInDb(idOrTicket: string): Promise<ComplaintDe
   return partial ? mapComplaintToDetail(partial) : null;
 }
 
-export async function createComplaintInDb(
+export interface CreatedComplaintWithIntelligence {
+  complaint: ComplaintDetail;
+  policyState: ComplaintIntelligenceOutput["policyState"];
+  similarCases: ComplaintIntelligenceOutput["similarCases"];
+  duplicateSuggestions: ComplaintIntelligenceOutput["duplicateSuggestions"];
+  aiStatus: ComplaintIntelligenceOutput["aiStatus"];
+  auditActions: string[];
+}
+
+export async function createComplaintWithIntelligenceInDb(
   payload: CreateComplaintPayload,
-): Promise<ComplaintDetail> {
+): Promise<CreatedComplaintWithIntelligence> {
   const prisma = getPrisma();
   const category = payload.category as ComplaintCategory;
-  const department = CATEGORY_DEPARTMENTS[category];
+  const fallbackDepartment = CATEGORY_DEPARTMENTS[category];
+  const submittedAt = new Date();
+  const policy = await evaluateActivePolicy({
+    categoryId: payload.categoryId || undefined,
+    title: payload.title,
+    description: payload.description,
+    ward: payload.ward,
+    location: payload.location,
+    landmark: payload.landmark || undefined,
+    fallbackCategory: category,
+    fallbackDepartment,
+    taluka: payload.taluka || undefined,
+    answersJson: payload.answersJson,
+    submittedAt,
+  });
+
+  const department = policy.departmentName || fallbackDepartment;
   const id = await generateUniqueComplaintId();
 
   let ticketCode = generateUniqueTicketCode(category);
@@ -185,7 +215,7 @@ export async function createComplaintInDb(
     ticketCode = generateUniqueTicketCode(category);
   }
 
-  const today = toIsoDate(new Date());
+  const today = toIsoDate(submittedAt);
 
   const created = await prisma.complaint.create({
     data: {
@@ -207,6 +237,7 @@ export async function createComplaintInDb(
       submittedByEmail: payload.submittedByEmail || null,
       verificationNote:
         "Submitted by citizen. Resolution verification will open once the assigned department completes field action.",
+      createdAt: submittedAt,
       evidence: {
         create: payload.evidence.map((ev) => ({
           fileName: ev.fileName,
@@ -229,7 +260,9 @@ export async function createComplaintInDb(
             stepOrder: 2,
             step: "Under Review",
             label: "Initial Triage & Routing",
-            description: `Queued for review and routing to ${department}.`,
+            description: policy.needsHumanReview
+              ? `Queued for human review (${department}).`
+              : `Queued for review and routing to ${department}.`,
             date: today,
             state: "current",
           },
@@ -263,7 +296,38 @@ export async function createComplaintInDb(
     },
   });
 
-  return mapComplaintToDetail(created);
+  const intelligence = await runComplaintIntelligencePipeline({
+    complaintId: created.id,
+    title: created.title,
+    description: created.description,
+    category: created.category,
+    ward: created.ward,
+    location: created.location,
+    landmark: created.landmark,
+    submittedAt,
+    policy,
+    answersJson: payload.answersJson,
+  });
+
+  const detail = mapComplaintToDetail(created);
+  // Citizen responses must NEVER expose other citizens' complaint IDs, titles, or relatedIds.
+  detail.relatedIds = [];
+
+  return {
+    complaint: detail,
+    policyState: intelligence.policyState,
+    similarCases: intelligence.similarCases,
+    duplicateSuggestions: intelligence.duplicateSuggestions,
+    aiStatus: intelligence.aiStatus,
+    auditActions: intelligence.auditActions,
+  };
+}
+
+export async function createComplaintInDb(
+  payload: CreateComplaintPayload,
+): Promise<ComplaintDetail> {
+  const result = await createComplaintWithIntelligenceInDb(payload);
+  return result.complaint;
 }
 
 export async function deleteComplaintFromDb(

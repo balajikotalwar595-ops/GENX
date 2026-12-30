@@ -65,6 +65,19 @@ export const createComplaintSchema = z
       .pipe(z.string().email().max(254))
       .optional()
       .or(z.literal("")),
+    categoryId: z
+      .string()
+      .transform((v) => stripControlChars(v).trim().toUpperCase())
+      .pipe(z.string().regex(/^C\d{3}$/, "Invalid policy category ID (expected e.g. C001)."))
+      .optional()
+      .or(z.literal("")),
+    taluka: z
+      .string()
+      .transform((v) => stripControlChars(v).trim())
+      .pipe(z.string().max(80))
+      .optional()
+      .or(z.literal("")),
+    answersJson: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
