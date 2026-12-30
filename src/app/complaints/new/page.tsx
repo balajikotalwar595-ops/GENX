@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { ArrowLeft } from "lucide-react";
 import DashboardShell from "@/components/dashboard/DashboardShell";
 import PageHeader from "@/components/ui/PageHeader";
-import MockDataBanner from "@/components/ui/MockDataBanner";
 import LocalizedLinkButton from "@/components/ui/LocalizedLinkButton";
 import ComplaintIntakeShell from "@/components/citizen/ComplaintIntakeShell";
 
@@ -28,8 +27,6 @@ export default function SubmitComplaintPage() {
             />
           }
         />
-
-        <MockDataBanner titleKey="common.uiPreviewOnly" messageKey="common.bannerSubmit" />
 
         <ComplaintIntakeShell />
       </div>
