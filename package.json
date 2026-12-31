@@ -1,0 +1,17 @@
+{
+  "name": "nextciv-workspace-root",
+  "private": true,
+  "description": "Root command forwarder to 01_Source_Code/Frontend so npm run dev works from the repository root.",
+  "scripts": {
+    "dev": "npm --prefix 01_Source_Code/Frontend run dev",
+    "dev:web": "npm --prefix 01_Source_Code/Frontend run dev:web",
+    "dev:stt": "npm --prefix 01_Source_Code/Frontend run dev:stt",
+    "dev:https": "npm --prefix 01_Source_Code/Frontend run dev:https",
+    "dev:http": "npm --prefix 01_Source_Code/Frontend run dev:http",
+    "build": "npm --prefix 01_Source_Code/Frontend run build",
+    "start": "npm --prefix 01_Source_Code/Frontend run start",
+    "start:web": "npm --prefix 01_Source_Code/Frontend run start:web",
+    "typecheck": "npm --prefix 01_Source_Code/Frontend run typecheck",
+    "test": "npm --prefix 01_Source_Code/Frontend test"
+  }
+}
