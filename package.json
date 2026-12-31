@@ -11,6 +11,9 @@
     "build": "npm --prefix 01_Source_Code/Frontend run build",
     "start": "npm --prefix 01_Source_Code/Frontend run start",
     "start:web": "npm --prefix 01_Source_Code/Frontend run start:web",
+    "start:instance1": "npm --prefix 01_Source_Code/Frontend run start:instance1",
+    "start:instance2": "npm --prefix 01_Source_Code/Frontend run start:instance2",
+    "start:lb": "npm --prefix 01_Source_Code/Frontend run start:lb",
     "typecheck": "npm --prefix 01_Source_Code/Frontend run typecheck",
     "test": "npm --prefix 01_Source_Code/Frontend test"
   }
