@@ -12,6 +12,9 @@
     "build": "next build",
     "start": "concurrently --kill-others-on-fail --names web,stt --prefix \"[{name}]\" --prefix-colors cyan,magenta \"npm run start:web\" \"npm run dev:stt\"",
     "start:web": "next start",
+    "start:instance1": "next start -H 127.0.0.1 -p 4101",
+    "start:instance2": "next start -H 127.0.0.1 -p 4102",
+    "start:lb": "concurrently --names app1,app2 --prefix \"[{name}]\" --prefix-colors cyan,green \"npm run start:instance1\" \"npm run start:instance2\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

@@ -21,11 +21,17 @@ function getConnectionString(): string {
   return url;
 }
 
+function getPgPoolMax(): number {
+  const raw = Number.parseInt(process.env.PG_POOL_MAX ?? "", 10);
+  if (Number.isFinite(raw) && raw >= 2 && raw <= 50) return raw;
+  return 15;
+}
+
 export function getPgPool(): Pool {
   if (!globalForPrisma.pgPool) {
     globalForPrisma.pgPool = new Pool({
       connectionString: getConnectionString(),
-      max: 10,
+      max: getPgPoolMax(),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
     });
